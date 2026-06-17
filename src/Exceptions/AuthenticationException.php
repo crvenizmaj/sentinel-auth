@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Exceptions;
+namespace CrveniZmaj\SentinelAuth\Exceptions;
 
 class AuthenticationException extends \RuntimeException
 {

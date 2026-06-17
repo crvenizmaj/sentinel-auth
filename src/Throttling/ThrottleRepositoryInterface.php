@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Throttling;
+namespace CrveniZmaj\SentinelAuth\Throttling;
 
 /**
  * Provjera se radi PRIJE pokušaja login-a (da li je IP/user/global trenutno

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Users;
+namespace CrveniZmaj\SentinelAuth\Users;
 
 interface UserRepositoryInterface
 {

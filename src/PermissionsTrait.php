@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth;
+namespace CrveniZmaj\SentinelAuth;
 
 /**
  * Permission format: array<string,bool>, npr.:

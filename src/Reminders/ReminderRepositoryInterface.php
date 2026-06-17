@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Reminders;
+namespace CrveniZmaj\SentinelAuth\Reminders;
 
 interface ReminderRepositoryInterface
 {

@@ -2,19 +2,19 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth;
+namespace CrveniZmaj\SentinelAuth;
 
-use VasaOrg\SentinelAuth\Activations\ActivationRepositoryInterface;
-use VasaOrg\SentinelAuth\Checkpoints\CheckpointInterface;
-use VasaOrg\SentinelAuth\Events\DispatcherInterface;
-use VasaOrg\SentinelAuth\Exceptions\AuthenticationException;
-use VasaOrg\SentinelAuth\Exceptions\ThrottlingException;
-use VasaOrg\SentinelAuth\Persistences\PersistenceRepositoryInterface;
-use VasaOrg\SentinelAuth\Reminders\ReminderRepositoryInterface;
-use VasaOrg\SentinelAuth\Roles\RoleRepositoryInterface;
-use VasaOrg\SentinelAuth\Throttling\ThrottleRepositoryInterface;
-use VasaOrg\SentinelAuth\Users\UserInterface;
-use VasaOrg\SentinelAuth\Users\UserRepositoryInterface;
+use CrveniZmaj\SentinelAuth\Activations\ActivationRepositoryInterface;
+use CrveniZmaj\SentinelAuth\Checkpoints\CheckpointInterface;
+use CrveniZmaj\SentinelAuth\Events\DispatcherInterface;
+use CrveniZmaj\SentinelAuth\Exceptions\AuthenticationException;
+use CrveniZmaj\SentinelAuth\Exceptions\ThrottlingException;
+use CrveniZmaj\SentinelAuth\Persistences\PersistenceRepositoryInterface;
+use CrveniZmaj\SentinelAuth\Reminders\ReminderRepositoryInterface;
+use CrveniZmaj\SentinelAuth\Roles\RoleRepositoryInterface;
+use CrveniZmaj\SentinelAuth\Throttling\ThrottleRepositoryInterface;
+use CrveniZmaj\SentinelAuth\Users\UserInterface;
+use CrveniZmaj\SentinelAuth\Users\UserRepositoryInterface;
 
 /**
  * @phpstan-type AuthResult array{user: UserInterface, persistence_code: ?string}

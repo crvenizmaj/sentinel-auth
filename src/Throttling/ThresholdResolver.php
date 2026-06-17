@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Throttling;
+namespace CrveniZmaj\SentinelAuth\Throttling;
 
 /**
  * Threshold konfiguracija je array<int,int> = [broj_pokušaja => delay_u_sekundama],

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Sessions;
+namespace CrveniZmaj\SentinelAuth\Sessions;
 
 /**
  * Apstrakcija za session storage koju Sentinel\Persistences\PdoPersistenceRepository

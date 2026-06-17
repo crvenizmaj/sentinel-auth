@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Users;
+namespace CrveniZmaj\SentinelAuth\Users;
 
 /**
  * Contract koji core (Sentinel.php, Checkpoints) koristi za "korisnika".

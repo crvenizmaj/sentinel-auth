@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Users;
+namespace CrveniZmaj\SentinelAuth\Users;
 
 /**
  * Immutable DTO. Repozitorij ga konstruiše iz reda baze; svaka promjena

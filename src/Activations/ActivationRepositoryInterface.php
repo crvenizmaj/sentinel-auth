@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Activations;
+namespace CrveniZmaj\SentinelAuth\Activations;
 
 interface ActivationRepositoryInterface
 {

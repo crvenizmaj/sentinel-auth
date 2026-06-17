@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Users;
+namespace CrveniZmaj\SentinelAuth\Users;
 
-use VasaOrg\SentinelAuth\Events\DispatcherInterface;
-use VasaOrg\SentinelAuth\Hashing\HasherInterface;
+use CrveniZmaj\SentinelAuth\Events\DispatcherInterface;
+use CrveniZmaj\SentinelAuth\Hashing\HasherInterface;
 
 /**
  * PDO implementacija nad `users` tabelom.

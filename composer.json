@@ -11,12 +11,12 @@
     },
     "autoload": {
         "psr-4": {
-            "Crveni-zmaj\\SentinelAuth\\": "src/"
+            "CrveniZmaj\\SentinelAuth\\": "src/"
         }
     },
     "autoload-dev": {
         "psr-4": {
-            "Crveni-zmaj\\SentinelAuth\\Tests\\": "tests/"
+            "CrveniZmaj\\SentinelAuth\\Tests\\": "tests/"
         }
     },
     "config": {

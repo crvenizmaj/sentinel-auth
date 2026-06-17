@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Hashing;
+namespace CrveniZmaj\SentinelAuth\Hashing;
 
 interface HasherInterface
 {

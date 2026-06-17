@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Checkpoints;
+namespace CrveniZmaj\SentinelAuth\Checkpoints;
 
-use VasaOrg\SentinelAuth\Exceptions\ThrottlingException;
-use VasaOrg\SentinelAuth\Throttling\ThrottleRepositoryInterface;
-use VasaOrg\SentinelAuth\Users\UserInterface;
+use CrveniZmaj\SentinelAuth\Exceptions\ThrottlingException;
+use CrveniZmaj\SentinelAuth\Throttling\ThrottleRepositoryInterface;
+use CrveniZmaj\SentinelAuth\Users\UserInterface;
 
 /**
  * Napomena: ovaj checkpoint provjerava throttle za VEĆ IDENTIFIKOVANOG korisnika

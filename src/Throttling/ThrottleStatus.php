@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Throttling;
+namespace CrveniZmaj\SentinelAuth\Throttling;
 
 /**
  * Rezultat provjere throttle-a. `retryAfterSeconds` je 0 kad je $allowed true.

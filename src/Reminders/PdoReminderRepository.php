@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Reminders;
+namespace CrveniZmaj\SentinelAuth\Reminders;
 
 final class PdoReminderRepository implements ReminderRepositoryInterface
 {

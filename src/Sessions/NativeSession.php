@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Sessions;
+namespace CrveniZmaj\SentinelAuth\Sessions;
 
 /**
  * Standardna PHP $_SESSION implementacija.

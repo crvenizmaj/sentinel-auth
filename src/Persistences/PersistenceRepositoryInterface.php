@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Persistences;
+namespace CrveniZmaj\SentinelAuth\Persistences;
 
 interface PersistenceRepositoryInterface
 {

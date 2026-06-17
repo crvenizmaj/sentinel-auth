@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Roles;
+namespace CrveniZmaj\SentinelAuth\Roles;
 
-use VasaOrg\SentinelAuth\Events\DispatcherInterface;
+use CrveniZmaj\SentinelAuth\Events\DispatcherInterface;
 
 final class PdoRoleRepository implements RoleRepositoryInterface
 {

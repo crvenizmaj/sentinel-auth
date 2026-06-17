@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Events;
+namespace CrveniZmaj\SentinelAuth\Events;
 
 /**
  * Minimalni event dispatcher interfejs - Sentinel ovo koristi za

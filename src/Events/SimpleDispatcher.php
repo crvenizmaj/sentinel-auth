@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Events;
+namespace CrveniZmaj\SentinelAuth\Events;
 
 final class SimpleDispatcher implements DispatcherInterface
 {

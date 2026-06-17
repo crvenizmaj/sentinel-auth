@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Checkpoints;
+namespace CrveniZmaj\SentinelAuth\Checkpoints;
 
-use VasaOrg\SentinelAuth\Users\UserInterface;
+use CrveniZmaj\SentinelAuth\Users\UserInterface;
 
 /**
  * Checkpoint se izvršava NAKON što je lozinka uspješno provjerena, ali PRIJE
@@ -15,7 +15,7 @@ use VasaOrg\SentinelAuth\Users\UserInterface;
 interface CheckpointInterface
 {
     /**
-     * @throws \VasaOrg\SentinelAuth\Exceptions\AuthenticationException
+     * @throws \CrveniZmaj\SentinelAuth\Exceptions\AuthenticationException
      */
     public function check(UserInterface $user, string $ip): void;
 }

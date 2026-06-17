@@ -2,23 +2,23 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth;
+namespace CrveniZmaj\SentinelAuth;
 
-use VasaOrg\SentinelAuth\Activations\PdoActivationRepository;
-use VasaOrg\SentinelAuth\Checkpoints\ActivationCheckpoint;
-use VasaOrg\SentinelAuth\Checkpoints\CheckpointInterface;
-use VasaOrg\SentinelAuth\Checkpoints\ThrottleCheckpoint;
-use VasaOrg\SentinelAuth\Events\DispatcherInterface;
-use VasaOrg\SentinelAuth\Events\SimpleDispatcher;
-use VasaOrg\SentinelAuth\Hashing\HasherInterface;
-use VasaOrg\SentinelAuth\Hashing\NativeHasher;
-use VasaOrg\SentinelAuth\Persistences\PdoPersistenceRepository;
-use VasaOrg\SentinelAuth\Reminders\PdoReminderRepository;
-use VasaOrg\SentinelAuth\Roles\PdoRoleRepository;
-use VasaOrg\SentinelAuth\Throttling\PdoThrottleRepositoryLog;
-use VasaOrg\SentinelAuth\Throttling\PdoThrottleRepositoryStateful;
-use VasaOrg\SentinelAuth\Throttling\ThrottleRepositoryInterface;
-use VasaOrg\SentinelAuth\Users\PdoUserRepository;
+use CrveniZmaj\SentinelAuth\Activations\PdoActivationRepository;
+use CrveniZmaj\SentinelAuth\Checkpoints\ActivationCheckpoint;
+use CrveniZmaj\SentinelAuth\Checkpoints\CheckpointInterface;
+use CrveniZmaj\SentinelAuth\Checkpoints\ThrottleCheckpoint;
+use CrveniZmaj\SentinelAuth\Events\DispatcherInterface;
+use CrveniZmaj\SentinelAuth\Events\SimpleDispatcher;
+use CrveniZmaj\SentinelAuth\Hashing\HasherInterface;
+use CrveniZmaj\SentinelAuth\Hashing\NativeHasher;
+use CrveniZmaj\SentinelAuth\Persistences\PdoPersistenceRepository;
+use CrveniZmaj\SentinelAuth\Reminders\PdoReminderRepository;
+use CrveniZmaj\SentinelAuth\Roles\PdoRoleRepository;
+use CrveniZmaj\SentinelAuth\Throttling\PdoThrottleRepositoryLog;
+use CrveniZmaj\SentinelAuth\Throttling\PdoThrottleRepositoryStateful;
+use CrveniZmaj\SentinelAuth\Throttling\ThrottleRepositoryInterface;
+use CrveniZmaj\SentinelAuth\Users\PdoUserRepository;
 
 /**
  * Primjer konfiguracije:

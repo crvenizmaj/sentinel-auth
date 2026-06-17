@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Throttling;
+namespace CrveniZmaj\SentinelAuth\Throttling;
 
 /**
  * Throttle implementacija za `auth_public.throttle` šemu (Auth Service, novo).

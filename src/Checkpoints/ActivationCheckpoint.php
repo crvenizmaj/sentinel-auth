@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-namespace VasaOrg\SentinelAuth\Checkpoints;
+namespace CrveniZmaj\SentinelAuth\Checkpoints;
 
-use VasaOrg\SentinelAuth\Activations\ActivationRepositoryInterface;
-use VasaOrg\SentinelAuth\Exceptions\NotActivatedException;
-use VasaOrg\SentinelAuth\Users\UserInterface;
+use CrveniZmaj\SentinelAuth\Activations\ActivationRepositoryInterface;
+use CrveniZmaj\SentinelAuth\Exceptions\NotActivatedException;
+use CrveniZmaj\SentinelAuth\Users\UserInterface;
 
 final class ActivationCheckpoint implements CheckpointInterface
 {
