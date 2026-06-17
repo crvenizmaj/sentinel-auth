@@ -1,0 +1,26 @@
+{
+    "name": "crveni-zmaj/sentinel-auth",
+    "description": "Framework-agnostic auth (fork/refactor cartalyst/sentinel) - PDO, bez Illuminate zavisnosti",
+    "license": "BSD-3-Clause",
+    "require": {
+        "php": "^8.4 || ^8.5",
+        "ext-pdo": "*"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Crveni-zmaj\\SentinelAuth\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Crveni-zmaj\\SentinelAuth\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true
+    }
+}

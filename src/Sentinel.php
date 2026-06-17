@@ -1,0 +1,222 @@
+<?php
+
+declare(strict_types=1);
+
+namespace VasaOrg\SentinelAuth;
+
+use VasaOrg\SentinelAuth\Activations\ActivationRepositoryInterface;
+use VasaOrg\SentinelAuth\Checkpoints\CheckpointInterface;
+use VasaOrg\SentinelAuth\Events\DispatcherInterface;
+use VasaOrg\SentinelAuth\Exceptions\AuthenticationException;
+use VasaOrg\SentinelAuth\Exceptions\ThrottlingException;
+use VasaOrg\SentinelAuth\Persistences\PersistenceRepositoryInterface;
+use VasaOrg\SentinelAuth\Reminders\ReminderRepositoryInterface;
+use VasaOrg\SentinelAuth\Roles\RoleRepositoryInterface;
+use VasaOrg\SentinelAuth\Throttling\ThrottleRepositoryInterface;
+use VasaOrg\SentinelAuth\Users\UserInterface;
+use VasaOrg\SentinelAuth\Users\UserRepositoryInterface;
+
+/**
+ * @phpstan-type AuthResult array{user: UserInterface, persistence_code: ?string}
+ */
+final class Sentinel
+{
+    use PermissionsTrait;
+
+    /**
+     * @param list<CheckpointInterface> $checkpoints Izvršavaju se nakon uspješne
+     *        provjere lozinke, redoslijedom kako su navedeni (npr. activation prije throttle).
+     */
+    public function __construct(
+        private readonly UserRepositoryInterface $users,
+        private readonly RoleRepositoryInterface $roles,
+        private readonly PersistenceRepositoryInterface $persistences,
+        private readonly ActivationRepositoryInterface $activations,
+        private readonly ReminderRepositoryInterface $reminders,
+        private readonly ThrottleRepositoryInterface $throttle,
+        private readonly DispatcherInterface $dispatcher,
+        private readonly array $checkpoints = [],
+    ) {
+    }
+
+    /**
+     * @param array{login?: string, email?: string, password: string} $credentials
+     *
+     * @return AuthResult
+     *
+     * @throws AuthenticationException Pogrešni podaci, throttling, ili neaktiviran nalog.
+     */
+    public function authenticate(array $credentials, string $ip, bool $remember = false): array
+    {
+        // Pre-check za NEIDENTIFIKOVANE pokušaje (npr. distribuirani napad sa
+        // mnogo nepostojećih email-ova) - global i IP nivo, user nivo nemoguć
+        // jer korisnik još nije pronađen.
+        $preStatus = $this->throttle->check(null, $ip);
+
+        if (! $preStatus->allowed) {
+            throw new ThrottlingException($preStatus->retryAfterSeconds, $preStatus->reason ?? 'Throttled.');
+        }
+
+        $user = $this->users->findByCredentials($credentials);
+
+        if ($user === null) {
+            $this->throttle->log(null, $ip, false);
+
+            throw new AuthenticationException('Neispravni podaci za prijavu.');
+        }
+
+        if (! $this->users->validateCredentials($user, $credentials)) {
+            $this->throttle->log($user->getUserId(), $ip, false);
+
+            throw new AuthenticationException('Neispravni podaci za prijavu.');
+        }
+
+        // Lozinka je ispravna - dodatne provjere (aktivacija, throttle za
+        // identifikovanog korisnika, MFA u budućnosti...).
+        foreach ($this->checkpoints as $checkpoint) {
+            $checkpoint->check($user, $ip);
+        }
+
+        $this->throttle->log($user->getUserId(), $ip, true);
+
+        $this->users->recordLogin($user);
+
+        $this->dispatcher->fire('sentinel.login', [$user]);
+
+        $persistenceCode = $remember
+            ? $this->persistences->persist($user->getUserId())
+            : null;
+
+        return ['user' => $user, 'persistence_code' => $persistenceCode];
+    }
+
+    /**
+     * Vraća korisnika na osnovu remember-me koda, ili null ako kod nije važeći.
+     */
+    public function check(string $persistenceCode): ?UserInterface
+    {
+        return $this->users->findByPersistenceCode($persistenceCode);
+    }
+
+    /**
+     * @param bool $everywhere Ako je true, briše SVE persistence kodove korisnika
+     *                          (logout sa svih uređaja), ignorišući $persistenceCode.
+     */
+    public function logout(UserInterface $user, ?string $persistenceCode = null, bool $everywhere = false): void
+    {
+        if ($everywhere) {
+            $this->persistences->flush($user->getUserId());
+        } elseif ($persistenceCode !== null) {
+            $this->persistences->forget($persistenceCode);
+        }
+
+        $this->dispatcher->fire('sentinel.logout', [$user]);
+    }
+
+    /**
+     * @param array<string,mixed> $attributes Mora sadržavati 'email' i 'password'.
+     * @param bool $activate Ako je true, nalog se odmah označava kao aktiviran
+     *                        (npr. OAuth registracija gdje je email već verifikovan kod providera).
+     *
+     * @return array{user: UserInterface, activation_code: ?string}
+     */
+    public function register(array $attributes, bool $activate = false): array
+    {
+        $user = $this->users->create($attributes);
+
+        if ($activate) {
+            // Kreiramo i odmah kompletiramo - ostavlja audit trag u activations tabeli.
+            $code = $this->activations->create($user->getUserId());
+            $this->activations->complete($user->getUserId(), $code);
+
+            $this->dispatcher->fire('sentinel.activated', [$user]);
+
+            return ['user' => $user, 'activation_code' => null];
+        }
+
+        $code = $this->activations->create($user->getUserId());
+
+        $this->dispatcher->fire('sentinel.activation.created', [$user, $code]);
+
+        return ['user' => $user, 'activation_code' => $code];
+    }
+
+    public function activate(int $userId, string $code): bool
+    {
+        $completed = $this->activations->complete($userId, $code);
+
+        if ($completed) {
+            $this->dispatcher->fire('sentinel.activated', [$userId]);
+        }
+
+        return $completed;
+    }
+
+    /**
+     * Pokreće zahtjev za reset lozinke. Vraća kod koji aplikacija šalje
+     * korisniku (npr. u email linku).
+     */
+    public function requestPasswordReset(UserInterface $user): string
+    {
+        $code = $this->reminders->create($user->getUserId());
+
+        $this->dispatcher->fire('sentinel.reminder.created', [$user, $code]);
+
+        return $code;
+    }
+
+    /**
+     * Kompletira reset lozinke. Pri uspjehu, briše SVE persistence kodove
+     * korisnika (logout everywhere) - standardna sigurnosna mjera, jer
+     * promjena lozinke obično znači "neko drugi je možda imao pristup".
+     */
+    public function resetPassword(int $userId, string $code, string $newPassword): bool
+    {
+        if (! $this->reminders->complete($userId, $code)) {
+            return false;
+        }
+
+        $user = $this->users->findById($userId);
+
+        if ($user === null) {
+            return false;
+        }
+
+        $this->users->update($user, ['password' => $newPassword]);
+
+        $this->persistences->flush($userId);
+
+        $this->dispatcher->fire('sentinel.password.reset', [$userId]);
+
+        return true;
+    }
+
+    /**
+     * Provjerava da li korisnik ima datu permisiju, spajajući direktne
+     * user permisije sa permisijama svih dodijeljenih rola (vidi PermissionsTrait).
+     */
+    public function can(UserInterface $user, string $permission): bool
+    {
+        $roles = $this->roles->getRolesForUser($user->getUserId());
+
+        $rolePermissionSets = array_map(
+            static fn ($role): array => $role->getPermissions(),
+            $roles,
+        );
+
+        $merged = $this->mergePermissions($user->getPermissions(), $rolePermissionSets);
+
+        return $this->permissionAllows($merged, $permission);
+    }
+
+    public function inRole(UserInterface $user, string $roleSlug): bool
+    {
+        foreach ($this->roles->getRolesForUser($user->getUserId()) as $role) {
+            if ($role->getRoleSlug() === $roleSlug) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
