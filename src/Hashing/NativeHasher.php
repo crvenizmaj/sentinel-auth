@@ -19,8 +19,8 @@ final class NativeHasher implements HasherInterface
      * @param array<string,mixed> $options npr. ['memory_cost' => ..., 'time_cost' => ..., 'threads' => ...]
      */
     public function __construct(
-        private readonly int $algo = \PASSWORD_ARGON2ID,
-        private readonly array $options = [],
+        private readonly string|int|null $algo = \PASSWORD_ARGON2ID,
+    private readonly array $options = [],
     ) {
     }
 
