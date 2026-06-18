@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace CrveniZmaj\SentinelAuth\Reminders;
 
+use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
+
 final class PdoReminderRepository implements ReminderRepositoryInterface
 {
+    use ValidatesIdentifier;
+
     private readonly string $table;
 
     /** Koliko minuta je reset-lozinke kod važeći. */
@@ -18,53 +22,72 @@ final class PdoReminderRepository implements ReminderRepositoryInterface
         private readonly \PDO $pdo,
         array $config = [],
     ) {
-        $this->table          = $config['table'] ?? 'reminders';
-        $this->expiresMinutes = $config['expires_minutes'] ?? 60; // 1h default - kraće od activations
+        $this->table = $this->validateIdentifier($config['table'] ?? 'reminders', 'reminders table');
+
+        $expiresMinutes = $config['expires_minutes'] ?? 60; // 1h default
+
+        if ($expiresMinutes <= 0) {
+            throw new \InvalidArgumentException('expires_minutes mora biti pozitivan broj.');
+        }
+
+        $this->expiresMinutes = $expiresMinutes;
     }
 
     public function create(int $userId): string
     {
+        if ($userId <= 0) {
+            throw new \InvalidArgumentException('userId mora biti pozitivan cijeli broj.');
+        }
+
         $code = bin2hex(random_bytes(32));
 
         $stmt = $this->pdo->prepare(
             "INSERT INTO {$this->table} (user_id, code, completed, created_at, updated_at)
              VALUES (:user_id, :code, 0, NOW(6), NOW(6))"
         );
-        $stmt->execute(['user_id' => $userId, 'code' => $code]);
+        $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
+        $stmt->bindValue(':code', $code, \PDO::PARAM_STR);
+        $stmt->execute();
 
         return $code;
     }
 
     public function exists(int $userId, string $code): bool
     {
+        if (! $this->isValidCode($code)) {
+            return false;
+        }
+
         $stmt = $this->pdo->prepare(
             "SELECT 1 FROM {$this->table}
              WHERE user_id = :user_id AND code = :code AND completed = 0
                AND created_at > :not_before
              LIMIT 1"
         );
-        $stmt->execute([
-            'user_id'    => $userId,
-            'code'       => $code,
-            'not_before' => $this->expiryThreshold(),
-        ]);
+        $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
+        $stmt->bindValue(':code', $code, \PDO::PARAM_STR);
+        $stmt->bindValue(':not_before', $this->expiryThreshold(), \PDO::PARAM_STR);
+        $stmt->execute();
 
         return $stmt->fetchColumn() !== false;
     }
 
     public function complete(int $userId, string $code): bool
     {
+        if (! $this->isValidCode($code)) {
+            return false;
+        }
+
         $stmt = $this->pdo->prepare(
             "UPDATE {$this->table}
              SET completed = 1, completed_at = NOW(6)
              WHERE user_id = :user_id AND code = :code AND completed = 0
                AND created_at > :not_before"
         );
-        $stmt->execute([
-            'user_id'    => $userId,
-            'code'       => $code,
-            'not_before' => $this->expiryThreshold(),
-        ]);
+        $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
+        $stmt->bindValue(':code', $code, \PDO::PARAM_STR);
+        $stmt->bindValue(':not_before', $this->expiryThreshold(), \PDO::PARAM_STR);
+        $stmt->execute();
 
         return $stmt->rowCount() > 0;
     }
@@ -74,7 +97,8 @@ final class PdoReminderRepository implements ReminderRepositoryInterface
         $stmt = $this->pdo->prepare(
             "DELETE FROM {$this->table} WHERE user_id = :user_id"
         );
-        $stmt->execute(['user_id' => $userId]);
+        $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
+        $stmt->execute();
     }
 
     public function removeExpired(): int
@@ -82,9 +106,15 @@ final class PdoReminderRepository implements ReminderRepositoryInterface
         $stmt = $this->pdo->prepare(
             "DELETE FROM {$this->table} WHERE completed = 0 AND created_at <= :not_before"
         );
-        $stmt->execute(['not_before' => $this->expiryThreshold()]);
+        $stmt->bindValue(':not_before', $this->expiryThreshold(), \PDO::PARAM_STR);
+        $stmt->execute();
 
         return $stmt->rowCount();
+    }
+
+    private function isValidCode(string $code): bool
+    {
+        return preg_match('/^[a-f0-9]{64}$/', $code) === 1;
     }
 
     private function expiryThreshold(): string

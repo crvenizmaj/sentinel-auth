@@ -16,11 +16,18 @@ namespace CrveniZmaj\SentinelAuth\Hashing;
 final class NativeHasher implements HasherInterface
 {
     /**
+     * Napomena: PHP je u jednom trenutku promijenio password_* algoritam
+     * konstante iz int u string|null (PASSWORD_BCRYPT je danas '2y',
+     * PASSWORD_ARGON2ID je 'argon2id', PASSWORD_DEFAULT je null) - tip
+     * ovdje mora pratiti string|int|null da odgovara stvarnom ponašanju
+     * password_hash()/password_needs_rehash() potpisa, ne stariju
+     * pretpostavku da su to int enumi.
+     *
      * @param array<string,mixed> $options npr. ['memory_cost' => ..., 'time_cost' => ..., 'threads' => ...]
      */
     public function __construct(
         private readonly string|int|null $algo = \PASSWORD_ARGON2ID,
-    private readonly array $options = [],
+        private readonly array $options = [],
     ) {
     }
 

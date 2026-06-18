@@ -6,6 +6,7 @@ namespace CrveniZmaj\SentinelAuth\Users;
 
 use CrveniZmaj\SentinelAuth\Events\DispatcherInterface;
 use CrveniZmaj\SentinelAuth\Hashing\HasherInterface;
+use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
 
 /**
  * PDO implementacija nad `users` tabelom.
@@ -22,11 +23,16 @@ use CrveniZmaj\SentinelAuth\Hashing\HasherInterface;
  */
 final class PdoUserRepository implements UserRepositoryInterface
 {
+    use ValidatesIdentifier;
+
     private readonly string $usersTable;
     private readonly string $persistencesTable;
 
     /** Da li `users` tabela ima generisanu `email_ci` kolonu (auth_public ima, nnadmin nema). */
     private readonly bool $hasEmailCi;
+
+    /** Maksimalna dužina email-a koju prihvatamo na ulazu (RFC 5321 limit je 254). */
+    private const MAX_EMAIL_LENGTH = 254;
 
     /**
      * @param array{
@@ -41,17 +47,22 @@ final class PdoUserRepository implements UserRepositoryInterface
         private readonly DispatcherInterface $dispatcher,
         array $config = [],
     ) {
-        $this->usersTable        = $config['users_table'] ?? 'users';
-        $this->persistencesTable = $config['persistences_table'] ?? 'persistences';
+        $this->usersTable        = $this->validateIdentifier($config['users_table'] ?? 'users', 'users table');
+        $this->persistencesTable = $this->validateIdentifier($config['persistences_table'] ?? 'persistences', 'persistences table');
         $this->hasEmailCi        = $config['has_email_ci'] ?? false;
     }
 
     public function findById(int $id): ?UserInterface
     {
+        if ($id <= 0) {
+            return null;
+        }
+
         $stmt = $this->pdo->prepare(
             "SELECT * FROM {$this->usersTable} WHERE id = :id LIMIT 1"
         );
-        $stmt->execute(['id' => $id]);
+        $stmt->bindValue(':id', $id, \PDO::PARAM_INT);
+        $stmt->execute();
 
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
@@ -62,7 +73,7 @@ final class PdoUserRepository implements UserRepositoryInterface
     {
         $email = $credentials['login'] ?? $credentials['email'] ?? null;
 
-        if (! is_string($email) || $email === '') {
+        if (! is_string($email) || ! $this->isValidEmailForLookup($email)) {
             return null;
         }
 
@@ -70,13 +81,15 @@ final class PdoUserRepository implements UserRepositoryInterface
             $stmt = $this->pdo->prepare(
                 "SELECT * FROM {$this->usersTable} WHERE email_ci = :email LIMIT 1"
             );
-            $stmt->execute(['email' => mb_strtolower($email)]);
+            $stmt->bindValue(':email', mb_strtolower($email), \PDO::PARAM_STR);
         } else {
             $stmt = $this->pdo->prepare(
                 "SELECT * FROM {$this->usersTable} WHERE LOWER(email) = LOWER(:email) LIMIT 1"
             );
-            $stmt->execute(['email' => $email]);
+            $stmt->bindValue(':email', $email, \PDO::PARAM_STR);
         }
+
+        $stmt->execute();
 
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
@@ -85,13 +98,18 @@ final class PdoUserRepository implements UserRepositoryInterface
 
     public function findByPersistenceCode(string $code): ?UserInterface
     {
+        if (! $this->isValidPersistenceCode($code)) {
+            return null;
+        }
+
         $stmt = $this->pdo->prepare(
             "SELECT u.* FROM {$this->usersTable} u
              INNER JOIN {$this->persistencesTable} p ON p.user_id = u.id
              WHERE p.code = :code
              LIMIT 1"
         );
-        $stmt->execute(['code' => $code]);
+        $stmt->bindValue(':code', $code, \PDO::PARAM_STR);
+        $stmt->execute();
 
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
@@ -103,6 +121,14 @@ final class PdoUserRepository implements UserRepositoryInterface
         $password = $credentials['password'] ?? null;
 
         if (! is_string($password) || $password === '') {
+            return false;
+        }
+
+        // Gornja granica dužine - password_verify() je relativno spor
+        // (po dizajnu), pa izuzetno dugačak unos (npr. nekoliko MB stringa
+        // poslat namjerno) može biti jeftin DoS vektor. 4096 karaktera je
+        // daleko iznad bilo koje realne lozinke.
+        if (strlen($password) > 4096) {
             return false;
         }
 
@@ -118,10 +144,9 @@ final class PdoUserRepository implements UserRepositoryInterface
             $stmt = $this->pdo->prepare(
                 "UPDATE {$this->usersTable} SET password = :password WHERE id = :id"
             );
-            $stmt->execute([
-                'password' => $this->hasher->hash($password),
-                'id'       => $user->getUserId(),
-            ]);
+            $stmt->bindValue(':password', $this->hasher->hash($password), \PDO::PARAM_STR);
+            $stmt->bindValue(':id', $user->getUserId(), \PDO::PARAM_INT);
+            $stmt->execute();
         }
 
         return true;
@@ -132,11 +157,10 @@ final class PdoUserRepository implements UserRepositoryInterface
         $stmt = $this->pdo->prepare(
             "UPDATE {$this->usersTable} SET last_login = :now WHERE id = :id"
         );
+        $stmt->bindValue(':now', (new \DateTimeImmutable())->format('Y-m-d H:i:s.u'), \PDO::PARAM_STR);
+        $stmt->bindValue(':id', $user->getUserId(), \PDO::PARAM_INT);
 
-        return $stmt->execute([
-            'now' => (new \DateTimeImmutable())->format('Y-m-d H:i:s.u'),
-            'id'  => $user->getUserId(),
-        ]);
+        return $stmt->execute();
     }
 
     public function create(array $attributes): UserInterface
@@ -147,22 +171,42 @@ final class PdoUserRepository implements UserRepositoryInterface
             throw new \InvalidArgumentException('create() zahtijeva "email" i "password".');
         }
 
+        if (! $this->isValidEmailForWrite($attributes['email'])) {
+            throw new \InvalidArgumentException('"email" nije validna email adresa.');
+        }
+
+        if ($attributes['password'] === '' || strlen($attributes['password']) > 4096) {
+            throw new \InvalidArgumentException('"password" mora biti neprazan i ne duži od 4096 karaktera.');
+        }
+
         $columns = ['email', 'password'];
         $values  = [
             'email'    => $attributes['email'],
             'password' => $this->hasher->hash($attributes['password']),
         ];
+        $types = [
+            'email'    => \PDO::PARAM_STR,
+            'password' => \PDO::PARAM_STR,
+        ];
 
         foreach (['first_name', 'last_name', 'display_name', 'avatar'] as $optional) {
             if (array_key_exists($optional, $attributes)) {
+                if ($attributes[$optional] !== null && ! is_string($attributes[$optional])) {
+                    throw new \InvalidArgumentException("\"{$optional}\" mora biti string ili null.");
+                }
                 $columns[]         = $optional;
                 $values[$optional] = $attributes[$optional];
+                $types[$optional]  = $attributes[$optional] === null ? \PDO::PARAM_NULL : \PDO::PARAM_STR;
             }
         }
 
         if (array_key_exists('permissions', $attributes)) {
+            if (! is_array($attributes['permissions'])) {
+                throw new \InvalidArgumentException('"permissions" mora biti array<string,bool>.');
+            }
             $columns[]              = 'permissions';
-            $values['permissions'] = json_encode($attributes['permissions'], JSON_THROW_ON_ERROR);
+            $values['permissions']  = json_encode($attributes['permissions'], JSON_THROW_ON_ERROR);
+            $types['permissions']   = \PDO::PARAM_STR;
         }
 
         $placeholders = implode(', ', array_map(static fn (string $c): string => ":{$c}", $columns));
@@ -171,7 +215,12 @@ final class PdoUserRepository implements UserRepositoryInterface
         $stmt = $this->pdo->prepare(
             "INSERT INTO {$this->usersTable} ({$columnList}) VALUES ({$placeholders})"
         );
-        $stmt->execute($values);
+
+        foreach ($values as $key => $value) {
+            $stmt->bindValue(":{$key}", $value, $types[$key]);
+        }
+
+        $stmt->execute();
 
         $id = (int) $this->pdo->lastInsertId();
 
@@ -189,26 +238,41 @@ final class PdoUserRepository implements UserRepositoryInterface
     public function update(UserInterface $user, array $attributes): UserInterface
     {
         $sets   = [];
+        $types  = ['id' => \PDO::PARAM_INT];
         $values = ['id' => $user->getUserId()];
 
         foreach (['email', 'first_name', 'last_name', 'display_name', 'avatar'] as $field) {
             if (array_key_exists($field, $attributes)) {
+                if ($field === 'email') {
+                    if (! is_string($attributes['email']) || ! $this->isValidEmailForWrite($attributes['email'])) {
+                        throw new \InvalidArgumentException('"email" nije validna email adresa.');
+                    }
+                } elseif ($attributes[$field] !== null && ! is_string($attributes[$field])) {
+                    throw new \InvalidArgumentException("\"{$field}\" mora biti string ili null.");
+                }
+
                 $sets[]         = "{$field} = :{$field}";
                 $values[$field] = $attributes[$field];
+                $types[$field]  = $attributes[$field] === null ? \PDO::PARAM_NULL : \PDO::PARAM_STR;
             }
         }
 
         if (array_key_exists('password', $attributes)) {
-            if (! is_string($attributes['password']) || $attributes['password'] === '') {
-                throw new \InvalidArgumentException('"password" mora biti neprazan string.');
+            if (! is_string($attributes['password']) || $attributes['password'] === '' || strlen($attributes['password']) > 4096) {
+                throw new \InvalidArgumentException('"password" mora biti neprazan string, ne duži od 4096 karaktera.');
             }
             $sets[]             = 'password = :password';
             $values['password'] = $this->hasher->hash($attributes['password']);
+            $types['password']  = \PDO::PARAM_STR;
         }
 
         if (array_key_exists('permissions', $attributes)) {
+            if (! is_array($attributes['permissions'])) {
+                throw new \InvalidArgumentException('"permissions" mora biti array<string,bool>.');
+            }
             $sets[]                = 'permissions = :permissions';
             $values['permissions'] = json_encode($attributes['permissions'], JSON_THROW_ON_ERROR);
+            $types['permissions']  = \PDO::PARAM_STR;
         }
 
         if ($sets === []) {
@@ -220,7 +284,12 @@ final class PdoUserRepository implements UserRepositoryInterface
         $stmt = $this->pdo->prepare(
             "UPDATE {$this->usersTable} SET {$setList} WHERE id = :id"
         );
-        $stmt->execute($values);
+
+        foreach ($values as $key => $value) {
+            $stmt->bindValue(":{$key}", $value, $types[$key]);
+        }
+
+        $stmt->execute();
 
         $updated = $this->findById($user->getUserId());
 
@@ -234,20 +303,71 @@ final class PdoUserRepository implements UserRepositoryInterface
     }
 
     /**
+     * Provjera za WHERE lookup (login) - blaža, samo dužina i da nema
+     * kontrolnih karaktera. Ne odbijamo agresivno na lookup-u jer false
+     * negative (odbiti validan email) je ovdje gora greška od false positive.
+     */
+    private function isValidEmailForLookup(string $email): bool
+    {
+        if ($email === '' || strlen($email) > self::MAX_EMAIL_LENGTH) {
+            return false;
+        }
+
+        // Odbija null-byte i kontrolne karaktere - ne radi se o filteru
+        // SQL injection-a (parametri su bind-ovani), nego o sprečavanju
+        // čudnih edge-case-ova u downstream logovanju/email slanju.
+        return preg_match('/[\x00-\x1F\x7F]/', $email) !== 1;
+    }
+
+    /**
+     * Provjera za UPSERT (create/update) - striktnija, koristi PHP-ov
+     * ugrađeni FILTER_VALIDATE_EMAIL. Ovo je "fail fast" provjera ulaznih
+     * podataka, ne sigurnosna mjera u smislu SQL injection-a.
+     */
+    private function isValidEmailForWrite(string $email): bool
+    {
+        if ($email === '' || strlen($email) > self::MAX_EMAIL_LENGTH) {
+            return false;
+        }
+
+        return filter_var($email, FILTER_VALIDATE_EMAIL) !== false;
+    }
+
+    private function isValidPersistenceCode(string $code): bool
+    {
+        return preg_match('/^[a-f0-9]{64}$/', $code) === 1;
+    }
+
+    /**
      * @param array<string,mixed> $row
      */
     private function hydrate(array $row): UserInterface
     {
+        if (! isset($row['id'], $row['email'], $row['password'])) {
+            throw new \UnexpectedValueException('Red iz users tabele nema očekivane kolone (id/email/password).');
+        }
+
         $permissionsRaw = $row['permissions'] ?? null;
 
         $permissions = [];
 
         if (is_string($permissionsRaw) && $permissionsRaw !== '') {
-            /** @var array<string,bool>|null $decoded */
-            $decoded = json_decode($permissionsRaw, true);
+            try {
+                /** @var mixed $decoded */
+                $decoded = json_decode($permissionsRaw, true, flags: JSON_THROW_ON_ERROR);
+            } catch (\JsonException) {
+                // Korumpiran JSON u koloni ne smije srušiti login flow -
+                // tretiramo kao "nema direktnih user permisija", role
+                // permisije se i dalje primjenjuju normalno.
+                $decoded = [];
+            }
 
             if (is_array($decoded)) {
-                $permissions = $decoded;
+                /** @var array<string,bool> $permissions */
+                $permissions = array_filter(
+                    $decoded,
+                    static fn (mixed $v): bool => is_bool($v),
+                );
             }
         }
 

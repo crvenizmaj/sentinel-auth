@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CrveniZmaj\SentinelAuth\Throttling;
 
+use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
+
 /**
  * Throttle implementacija za `auth_public.throttle` šemu (Auth Service, novo).
  *
@@ -22,6 +24,7 @@ namespace CrveniZmaj\SentinelAuth\Throttling;
 final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
 {
     use ThresholdResolver;
+    use ValidatesIdentifier;
 
     private readonly string $table;
 
@@ -42,6 +45,9 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
     /** Retry-after (sekunde) vraćen kad je dosegnut "ban" prag. */
     private readonly int $banRetryAfterSeconds;
 
+    /** Maksimalna dužina IP stringa koju prihvatamo (IPv6 max je 45 karaktera). */
+    private const MAX_IP_LENGTH = 45;
+
     /**
      * @param array{
      *     table?: string,
@@ -59,37 +65,48 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
         private readonly \PDO $pdo,
         array $config = [],
     ) {
-        $this->table         = $config['table'] ?? 'throttle';
-        $this->windowMinutes = $config['window_minutes'] ?? 60;
+        $this->table = $this->validateIdentifier($config['table'] ?? 'throttle', 'throttle table');
 
-        $this->globalThresholds = $config['global_thresholds'] ?? [
+        $windowMinutes = $config['window_minutes'] ?? 60;
+
+        if ($windowMinutes <= 0) {
+            throw new \InvalidArgumentException('window_minutes mora biti pozitivan broj.');
+        }
+
+        $this->windowMinutes = $windowMinutes;
+
+        $this->globalThresholds = $this->validateThresholds($config['global_thresholds'] ?? [
             500  => 60,
             1000 => 300,
-        ];
-        $this->ipThresholds = $config['ip_thresholds'] ?? [
+        ]);
+        $this->ipThresholds = $this->validateThresholds($config['ip_thresholds'] ?? [
             5  => 60,
             10 => 300,
             20 => 3600,
-        ];
-        $this->userThresholds = $config['user_thresholds'] ?? [
+        ]);
+        $this->userThresholds = $this->validateThresholds($config['user_thresholds'] ?? [
             5  => 60,
             10 => 900,
-        ];
+        ]);
 
-        $this->globalBanThreshold  = $config['global_ban_threshold'] ?? 0;
-        $this->ipBanThreshold      = $config['ip_ban_threshold'] ?? 50;
-        $this->userBanThreshold    = $config['user_ban_threshold'] ?? 0;
-        $this->banRetryAfterSeconds = $config['ban_retry_after_seconds'] ?? 86400; // 24h
+        $this->globalBanThreshold   = max(0, $config['global_ban_threshold'] ?? 0);
+        $this->ipBanThreshold       = max(0, $config['ip_ban_threshold'] ?? 50);
+        $this->userBanThreshold     = max(0, $config['user_ban_threshold'] ?? 0);
+        $this->banRetryAfterSeconds = max(1, $config['ban_retry_after_seconds'] ?? 86400); // 24h default
     }
 
     public function check(?int $userId, string $ip): ThrottleStatus
     {
+        if (! $this->isValidIp($ip)) {
+            return ThrottleStatus::blocked(60, 'Nevažeći zahtjev.');
+        }
+
         $windowStart = (new \DateTimeImmutable())
             ->sub(new \DateInterval("PT{$this->windowMinutes}M"))
             ->format('Y-m-d H:i:s.u');
 
-        foreach ($this->scopes($userId, $ip) as [$type, $countFn, $thresholds, $banThreshold]) {
-            $count = $countFn($windowStart);
+        foreach ($this->scopes($userId, $ip) as [$type, $userScope, $ipScope, $thresholds, $banThreshold]) {
+            $count = $this->count($windowStart, $userScope, $ipScope);
 
             if ($this->isBanThreshold($thresholds, $count, $banThreshold)) {
                 return ThrottleStatus::blocked(
@@ -116,28 +133,37 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
             return;
         }
 
+        if (! $this->isValidIp($ip)) {
+            return;
+        }
+
         $stmt = $this->pdo->prepare(
             "INSERT INTO {$this->table} (type, user_id, ip, created_at)
              VALUES ('login_failed', :user_id, :ip, NOW(6))"
         );
-        $stmt->execute([
-            'user_id' => $userId,
-            'ip'      => $ip,
-        ]);
+
+        if ($userId === null) {
+            $stmt->bindValue(':user_id', null, \PDO::PARAM_NULL);
+        } else {
+            $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
+        }
+
+        $stmt->bindValue(':ip', $ip, \PDO::PARAM_STR);
+        $stmt->execute();
     }
 
     /**
-     * @return list<array{0: string, 1: callable(string):int, 2: array<int,int>, 3: int}>
+     * @return list<array{0: string, 1: ?int, 2: ?string, 3: array<int,int>, 4: int}>
      */
     private function scopes(?int $userId, string $ip): array
     {
         $scopes = [
-            ['global', fn (string $since): int => $this->count($since, null, null), $this->globalThresholds, $this->globalBanThreshold],
-            ['ip', fn (string $since): int => $this->count($since, null, $ip), $this->ipThresholds, $this->ipBanThreshold],
+            ['global', null, null, $this->globalThresholds, $this->globalBanThreshold],
+            ['ip', null, $ip, $this->ipThresholds, $this->ipBanThreshold],
         ];
 
-        if ($userId !== null) {
-            $scopes[] = ['user', fn (string $since): int => $this->count($since, $userId, null), $this->userThresholds, $this->userBanThreshold];
+        if ($userId !== null && $userId > 0) {
+            $scopes[] = ['user', $userId, null, $this->userThresholds, $this->userBanThreshold];
         }
 
         return $scopes;
@@ -146,23 +172,61 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
     private function count(string $since, ?int $userId, ?string $ip): int
     {
         $conditions = ["type = 'login_failed'", 'created_at >= :since'];
-        $params     = ['since' => $since];
 
         if ($userId !== null) {
-            $conditions[]      = 'user_id = :user_id';
-            $params['user_id'] = $userId;
+            $conditions[] = 'user_id = :user_id';
         }
 
         if ($ip !== null) {
             $conditions[] = 'ip = :ip';
-            $params['ip'] = $ip;
         }
 
         $where = implode(' AND ', $conditions);
 
         $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM {$this->table} WHERE {$where}");
-        $stmt->execute($params);
+        $stmt->bindValue(':since', $since, \PDO::PARAM_STR);
 
-        return (int) $stmt->fetchColumn();
+        if ($userId !== null) {
+            $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
+        }
+
+        if ($ip !== null) {
+            $stmt->bindValue(':ip', $ip, \PDO::PARAM_STR);
+        }
+
+        $stmt->execute();
+
+        $result = $stmt->fetchColumn();
+
+        if (! is_numeric($result)) {
+            throw new \UnexpectedValueException('COUNT(*) upit nije vratio numeričku vrijednost - neočekivano stanje.');
+        }
+
+        return (int) $result;
+    }
+
+    private function isValidIp(string $ip): bool
+    {
+        if ($ip === '' || strlen($ip) > self::MAX_IP_LENGTH) {
+            return false;
+        }
+
+        return filter_var($ip, FILTER_VALIDATE_IP) !== false;
+    }
+
+    /**
+     * @param array<int,int> $thresholds
+     *
+     * @return array<int,int>
+     */
+    private function validateThresholds(array $thresholds): array
+    {
+        foreach ($thresholds as $key => $value) {
+            if (! is_int($key) || $key < 0 || ! is_int($value) || $value < 0) {
+                throw new \InvalidArgumentException('Threshold konfiguracija mora biti array<non-negative-int, non-negative-int>.');
+            }
+        }
+
+        return $thresholds;
     }
 }
