@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Testovi rade nad pravom MySQL/MariaDB bazom (SQL paketa je vezan za MySQL).
+    Kopiraj ovu datoteku u phpunit.xml (ignorisan u gitu) i upiši podatke
+    PRAZNE testne baze. Testovi prave i brišu samo tabele sa prefiksom sa_test_.
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         cacheDirectory=".phpunit.cache"
+         colors="true">
+    <testsuites>
+        <testsuite name="sentinel-auth">
+            <directory>tests</directory>
+        </testsuite>
+    </testsuites>
+    <php>
+        <env name="SENTINEL_TEST_DSN" value="mysql:host=localhost;dbname=sentinel_test;charset=utf8mb4"/>
+        <env name="SENTINEL_TEST_USER" value=""/>
+        <env name="SENTINEL_TEST_PASSWORD" value=""/>
+    </php>
+</phpunit>

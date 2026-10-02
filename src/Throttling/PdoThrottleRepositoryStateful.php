@@ -88,7 +88,7 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
             }
 
             if ((int) ($row['banned'] ?? 0) === 1) {
-                return ThrottleStatus::blocked(0, "Zabranjen pristup ({$type}). Kontaktirajte podršku.");
+                return ThrottleStatus::blocked(0, "Pristup je zabranjen. Kontaktirajte podršku.");
             }
 
             $attempts = $this->toInt($row['attempts'] ?? 0);
@@ -103,7 +103,7 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
                 if ($retryAt > $now) {
                     $retryAfter = $retryAt->getTimestamp() - $now->getTimestamp();
 
-                    return ThrottleStatus::blocked($retryAfter, "Previše pokušaja ({$type}). Pokušajte kasnije.");
+                    return ThrottleStatus::blocked($retryAfter, $this->blockedMessage($retryAfter));
                 }
             }
         }

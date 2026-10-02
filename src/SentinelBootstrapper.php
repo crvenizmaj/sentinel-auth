@@ -15,6 +15,8 @@ use CrveniZmaj\SentinelAuth\Hashing\NativeHasher;
 use CrveniZmaj\SentinelAuth\Persistences\PdoPersistenceRepository;
 use CrveniZmaj\SentinelAuth\Reminders\PdoReminderRepository;
 use CrveniZmaj\SentinelAuth\Roles\PdoRoleRepository;
+use CrveniZmaj\SentinelAuth\Sessions\NativeSession;
+use CrveniZmaj\SentinelAuth\Sessions\SessionInterface;
 use CrveniZmaj\SentinelAuth\Throttling\PdoThrottleRepositoryLog;
 use CrveniZmaj\SentinelAuth\Throttling\PdoThrottleRepositoryStateful;
 use CrveniZmaj\SentinelAuth\Throttling\ThrottleRepositoryInterface;
@@ -44,6 +46,23 @@ use CrveniZmaj\SentinelAuth\Users\PdoUserRepository;
  *     'dispatcher'       => $myDispatcher, // opciono, default SimpleDispatcher
  *     'hasher'           => $myHasher,     // opciono, default NativeHasher (Argon2id)
  * ]);
+ * ```
+ *
+ * Aplikacija kojoj treba i čuvanje prijave u sesiji/kolačiću zove createGuard()
+ * sa istom konfiguracijom i dodatnim ključevima:
+ *
+ * ```php
+ * $guard = SentinelBootstrapper::createGuard([
+ *     // ... sve kao gore ...
+ *     'session' => $mySession, // opciono, default NativeSession
+ *     'guard'   => [
+ *         'remember_cookie' => 'sentinel_remember',
+ *         'remember_days'   => 30,
+ *         'secure_cookie'   => true, // false samo za lokalni razvoj bez HTTPS-a
+ *     ],
+ * ]);
+ *
+ * $sentinel = $guard->getSentinel();
  * ```
  */
 final class SentinelBootstrapper
@@ -117,6 +136,29 @@ final class SentinelBootstrapper
             $throttle,
             $dispatcher,
             $checkpoints,
+        );
+    }
+
+    /**
+     * @param array<string,mixed> $config Konfiguracija za create(), uz opcione 'session' i 'guard'.
+     */
+    public static function createGuard(array $config): SessionGuard
+    {
+        $session = $config['session'] ?? new NativeSession();
+
+        if (! $session instanceof SessionInterface) {
+            throw new \InvalidArgumentException("'session' mora implementirati SessionInterface.");
+        }
+
+        /** @var array{remember_cookie?: string, remember_days?: int, secure_cookie?: bool} $guard */
+        $guard = $config['guard'] ?? [];
+
+        return new SessionGuard(
+            self::create($config),
+            $session,
+            $guard['remember_cookie'] ?? 'sentinel_remember',
+            $guard['remember_days'] ?? 30,
+            $guard['secure_cookie'] ?? true,
         );
     }
 

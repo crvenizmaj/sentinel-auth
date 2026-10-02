@@ -60,6 +60,20 @@ final class PdoRoleRepository implements RoleRepositoryInterface
         return $row === false ? null : $this->hydrate($row);
     }
 
+    public function all(): array
+    {
+        $stmt = $this->pdo->prepare("SELECT * FROM {$this->rolesTable} ORDER BY id");
+        $stmt->execute();
+
+        $roles = [];
+
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $roles[] = $this->hydrate($row);
+        }
+
+        return $roles;
+    }
+
     public function getRolesForUser(int $userId): array
     {
         if ($userId <= 0) {
@@ -115,6 +129,47 @@ final class PdoRoleRepository implements RoleRepositoryInterface
         $stmt->execute();
 
         $this->dispatcher->fire('sentinel.role.removed', [$userId, $roleId]);
+    }
+
+    public function syncRoles(int $userId, array $roleIds): void
+    {
+        if ($userId <= 0) {
+            throw new \InvalidArgumentException('userId mora biti pozitivan cijeli broj.');
+        }
+
+        $wanted = array_values(array_unique(array_map('intval', $roleIds)));
+
+        // Sve ili ništa - korisnik ne smije ostati sa pola rola ako upit padne.
+        // Ako pozivalac već vodi transakciju, radimo unutar nje.
+        $ownsTransaction = ! $this->pdo->inTransaction();
+
+        if ($ownsTransaction) {
+            $this->pdo->beginTransaction();
+        }
+
+        try {
+            foreach ($this->getRolesForUser($userId) as $role) {
+                if (! in_array($role->getRoleId(), $wanted, true)) {
+                    $this->removeRole($userId, $role->getRoleId());
+                }
+            }
+
+            foreach ($wanted as $roleId) {
+                if ($this->findById($roleId) !== null) {
+                    $this->assignRole($userId, $roleId);
+                }
+            }
+
+            if ($ownsTransaction) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownsTransaction) {
+                $this->pdo->rollBack();
+            }
+
+            throw $e;
+        }
     }
 
     public function create(array $attributes): RoleInterface

@@ -10,9 +10,9 @@ use CrveniZmaj\SentinelAuth\Users\UserInterface;
 
 /**
  * Napomena: ovaj checkpoint provjerava throttle za VEĆ IDENTIFIKOVANOG korisnika
- * (nakon uspješne provjere lozinke). Provjera za neidentifikovane pokušaje
- * (pogrešan email, ili pogrešna lozinka) se radi u Sentinel::authenticate()
- * PRIJE i NEZAVISNO od checkpointa, jer tada UserInterface ne postoji.
+ * (nakon uspješne provjere lozinke). Od v1.1.0 Sentinel::authenticate() istu
+ * provjeru radi i PRIJE provjere lozinke, pa je checkpoint suvišan; zadržan je
+ * radi postojećih konfiguracija koje ga navode.
  */
 final class ThrottleCheckpoint implements CheckpointInterface
 {

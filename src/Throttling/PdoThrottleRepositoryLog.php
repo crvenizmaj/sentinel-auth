@@ -9,12 +9,22 @@ use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
 /**
  * Throttle implementacija za `auth_public.throttle` šemu (Auth Service, novo).
  *
- * Append-only log: svaki NEUSPJEŠAN pokušaj upisuje jedan red
- * (type='login_failed', user_id, ip, created_at). Uspješan pokušaj NE upisuje
- * red (nema potrebe za "reset" - sliding window prirodno "zaboravlja" stare pokušaje).
+ * Log neuspješnih pokušaja: svaki NEUSPJEŠAN pokušaj upisuje jedan red
+ * (type='login_failed', user_id, ip, created_at). Uspješan pokušaj ne upisuje
+ * red, nego briše ranije neuspješne pokušaje tog korisnika, pa korisnik koji
+ * se na kraju sjeti lozinke kreće od nule.
+ *
+ * Pravila blokade (pragovi su [broj pokušaja u prozoru => čekanje u sekundama]):
+ *  - "user": pokušaji vezani za pronađenog korisnika; čeka samo taj korisnik.
+ *  - "ip": svi neuspješni pokušaji sa adrese, bez obzira na korisnika. Prag je
+ *    namjerno viši od korisničkog, da jedan korisnik koji griješi lozinku ne
+ *    blokira ostale koji dijele istu adresu.
+ *  - "global": svi neuspješni pokušaji na instanci.
+ * Čekanje se računa od POSLJEDNJEG neuspješnog pokušaja, a ne traje dok
+ * pokušaji ne ispadnu iz prozora.
  *
  * Prednost nad stateful pristupom: nema race condition-a na UPDATE istog reda
- * pod konkurentnim pokušajima (samo INSERT-i), i prirodno je auditable.
+ * pod konkurentnim pokušajima, i prirodno je auditable.
  *
  * Napomena o "banu": log-based pristup nema trajno "banned" stanje. Ako broj
  * pokušaja u prozoru pređe $banThreshold, vraćamo veoma dug retryAfter kao
@@ -80,9 +90,8 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
             1000 => 300,
         ]);
         $this->ipThresholds = $this->validateThresholds($config['ip_thresholds'] ?? [
-            5  => 60,
-            10 => 300,
-            20 => 3600,
+            20 => 300,
+            40 => 3600,
         ]);
         $this->userThresholds = $this->validateThresholds($config['user_thresholds'] ?? [
             5  => 60,
@@ -90,7 +99,7 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
         ]);
 
         $this->globalBanThreshold   = max(0, $config['global_ban_threshold'] ?? 0);
-        $this->ipBanThreshold       = max(0, $config['ip_ban_threshold'] ?? 50);
+        $this->ipBanThreshold       = max(0, $config['ip_ban_threshold'] ?? 100);
         $this->userBanThreshold     = max(0, $config['user_ban_threshold'] ?? 0);
         $this->banRetryAfterSeconds = max(1, $config['ban_retry_after_seconds'] ?? 86400); // 24h default
     }
@@ -101,24 +110,20 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
             return ThrottleStatus::blocked(60, 'Nevažeći zahtjev.');
         }
 
-        $windowStart = (new \DateTimeImmutable())
-            ->sub(new \DateInterval("PT{$this->windowMinutes}M"))
-            ->format('Y-m-d H:i:s.u');
-
-        foreach ($this->scopes($userId, $ip) as [$type, $userScope, $ipScope, $thresholds, $banThreshold]) {
-            $count = $this->count($windowStart, $userScope, $ipScope);
+        foreach ($this->scopes($userId, $ip) as [$userScope, $ipScope, $thresholds, $banThreshold]) {
+            [$count, $sinceLast] = $this->attempts($userScope, $ipScope);
 
             if ($this->isBanThreshold($thresholds, $count, $banThreshold)) {
-                return ThrottleStatus::blocked(
-                    $this->banRetryAfterSeconds,
-                    "Previše pokušaja ({$type}) - privremeno blokirano."
-                );
+                $retryAfter = max(1, $this->banRetryAfterSeconds - $sinceLast);
+
+                return ThrottleStatus::blocked($retryAfter, $this->blockedMessage($retryAfter));
             }
 
-            $delay = $this->resolveDelaySeconds($thresholds, $count);
+            // Čekanje teče od posljednjeg neuspješnog pokušaja.
+            $retryAfter = $this->resolveDelaySeconds($thresholds, $count) - $sinceLast;
 
-            if ($delay > 0) {
-                return ThrottleStatus::blocked($delay, "Previše pokušaja ({$type}). Pokušajte kasnije.");
+            if ($retryAfter > 0) {
+                return ThrottleStatus::blocked($retryAfter, $this->blockedMessage($retryAfter));
             }
         }
 
@@ -128,8 +133,15 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
     public function log(?int $userId, string $ip, bool $successful): void
     {
         if ($successful) {
-            // Append-only log - uspješni pokušaji se ne upisuju (sliding window
-            // ih "zaboravlja" prirodno; ovdje nema šta resetovati).
+            // Uspješna prijava poništava ranije neuspješne pokušaje tog korisnika.
+            if ($userId !== null) {
+                $stmt = $this->pdo->prepare(
+                    "DELETE FROM {$this->table} WHERE type = 'login_failed' AND user_id = :user_id"
+                );
+                $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
+                $stmt->execute();
+            }
+
             return;
         }
 
@@ -153,25 +165,35 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
     }
 
     /**
-     * @return list<array{0: string, 1: ?int, 2: ?string, 3: array<int,int>, 4: int}>
+     * @return list<array{0: ?int, 1: ?string, 2: array<int,int>, 3: int}>
      */
     private function scopes(?int $userId, string $ip): array
     {
         $scopes = [
-            ['global', null, null, $this->globalThresholds, $this->globalBanThreshold],
-            ['ip', null, $ip, $this->ipThresholds, $this->ipBanThreshold],
+            [null, null, $this->globalThresholds, $this->globalBanThreshold],
         ];
 
         if ($userId !== null && $userId > 0) {
-            $scopes[] = ['user', $userId, null, $this->userThresholds, $this->userBanThreshold];
+            $scopes[] = [$userId, null, $this->userThresholds, $this->userBanThreshold];
         }
+
+        $scopes[] = [null, $ip, $this->ipThresholds, $this->ipBanThreshold];
 
         return $scopes;
     }
 
-    private function count(string $since, ?int $userId, ?string $ip): int
+    /**
+     * Broj neuspješnih pokušaja u prozoru i sekunde protekle od posljednjeg.
+     * Prozor i proteklo vrijeme računa baza, istim satom kojim upisuje created_at.
+     *
+     * @return array{0: int, 1: int}
+     */
+    private function attempts(?int $userId, ?string $ip): array
     {
-        $conditions = ["type = 'login_failed'", 'created_at >= :since'];
+        $conditions = [
+            "type = 'login_failed'",
+            "created_at >= NOW(6) - INTERVAL {$this->windowMinutes} MINUTE",
+        ];
 
         if ($userId !== null) {
             $conditions[] = 'user_id = :user_id';
@@ -183,8 +205,10 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
 
         $where = implode(' AND ', $conditions);
 
-        $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM {$this->table} WHERE {$where}");
-        $stmt->bindValue(':since', $since, \PDO::PARAM_STR);
+        $stmt = $this->pdo->prepare(
+            "SELECT COUNT(*) AS attempts, TIMESTAMPDIFF(SECOND, MAX(created_at), NOW(6)) AS since_last
+             FROM {$this->table} WHERE {$where}"
+        );
 
         if ($userId !== null) {
             $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
@@ -196,13 +220,14 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
 
         $stmt->execute();
 
-        $result = $stmt->fetchColumn();
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
-        if (! is_numeric($result)) {
+        if (! is_array($row) || ! is_numeric($row['attempts'] ?? null)) {
             throw new \UnexpectedValueException('COUNT(*) upit nije vratio numeričku vrijednost - neočekivano stanje.');
         }
 
-        return (int) $result;
+        // since_last je NULL kada u prozoru nema pokušaja.
+        return [(int) $row['attempts'], max(0, (int) ($row['since_last'] ?? 0))];
     }
 
     private function isValidIp(string $ip): bool

@@ -1,3 +1,13 @@
 /nbproject/
 /vendor/
 composer.lock
+
+# Pristupni podaci - nikad ne commitovati
+git-hab-token.txt
+*token*.txt
+.env
+.env.*
+
+# Lokalna konfiguracija testova (sadrži pristup testnoj bazi)
+/phpunit.xml
+/.phpunit.cache/

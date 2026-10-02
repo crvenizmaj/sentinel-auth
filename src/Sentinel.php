@@ -17,7 +17,7 @@ use CrveniZmaj\SentinelAuth\Users\UserInterface;
 use CrveniZmaj\SentinelAuth\Users\UserRepositoryInterface;
 
 /**
- * @phpstan-type AuthResult array{user: UserInterface, persistence_code: ?string}
+ * @phpstan-type AuthResult array{user: UserInterface, persistence_code: string}
  */
 final class Sentinel
 {
@@ -41,6 +41,9 @@ final class Sentinel
 
     /**
      * @param array{login?: string, email?: string, password: string} $credentials
+     * @param bool $remember Ne utiče na izdavanje persistence koda - kod se izdaje
+     *                       pri svakoj prijavi. O tome da li se kod čuva i u
+     *                       kolačiću odlučuje pozivalac (vidi SessionGuard).
      *
      * @return AuthResult
      *
@@ -65,14 +68,21 @@ final class Sentinel
             throw new AuthenticationException('Neispravni podaci za prijavu.');
         }
 
+        // Blokiran korisnik dobija poruku o blokadi i sa pogrešnom lozinkom,
+        // a pokušaj tokom blokade se ne upisuje.
+        $userStatus = $this->throttle->check($user->getUserId(), $ip);
+
+        if (! $userStatus->allowed) {
+            throw new ThrottlingException($userStatus->retryAfterSeconds, $userStatus->reason ?? 'Throttled.');
+        }
+
         if (! $this->users->validateCredentials($user, $credentials)) {
             $this->throttle->log($user->getUserId(), $ip, false);
 
             throw new AuthenticationException('Neispravni podaci za prijavu.');
         }
 
-        // Lozinka je ispravna - dodatne provjere (aktivacija, throttle za
-        // identifikovanog korisnika, MFA u budućnosti...).
+        // Lozinka je ispravna - dodatne provjere (aktivacija, MFA u budućnosti...).
         foreach ($this->checkpoints as $checkpoint) {
             $checkpoint->check($user, $ip);
         }
@@ -83,15 +93,15 @@ final class Sentinel
 
         $this->dispatcher->fire('sentinel.login', [$user]);
 
-        $persistenceCode = $remember
-            ? $this->persistences->persist($user->getUserId())
-            : null;
+        // Kod se izdaje pri svakoj prijavi - njime se sesija veže za red u
+        // tabeli persistences, pa se može opozvati sa servera.
+        $persistenceCode = $this->persistences->persist($user->getUserId());
 
         return ['user' => $user, 'persistence_code' => $persistenceCode];
     }
 
     /**
-     * Vraća korisnika na osnovu remember-me koda, ili null ako kod nije važeći.
+     * Vraća korisnika na osnovu persistence koda, ili null ako kod nije važeći.
      */
     public function check(string $persistenceCode): ?UserInterface
     {
@@ -218,5 +228,15 @@ final class Sentinel
         }
 
         return false;
+    }
+
+    public function getUserRepository(): UserRepositoryInterface
+    {
+        return $this->users;
+    }
+
+    public function getRoleRepository(): RoleRepositoryInterface
+    {
+        return $this->roles;
     }
 }

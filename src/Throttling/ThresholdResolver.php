@@ -34,6 +34,21 @@ trait ThresholdResolver
     }
 
     /**
+     * Poruka o blokadi je ista za sve nivoe (global/ip/user), da se iz nje ne
+     * može zaključiti da li nalog sa unesenim podacima postoji.
+     */
+    private function blockedMessage(int $retryAfterSeconds): string
+    {
+        $wait = match (true) {
+            $retryAfterSeconds < 60   => max(1, $retryAfterSeconds) . ' s',
+            $retryAfterSeconds < 3600 => (int) ceil($retryAfterSeconds / 60) . ' min',
+            default                   => (int) ceil($retryAfterSeconds / 3600) . ' h',
+        };
+
+        return "Previše neuspješnih pokušaja prijave. Pokušajte ponovo za {$wait}.";
+    }
+
+    /**
      * @param array<int,int> $thresholds
      */
     private function isBanThreshold(array $thresholds, int $attempts, int $banThreshold): bool

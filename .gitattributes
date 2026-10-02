@@ -1,2 +1,9 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Ne ulazi u paket koji Composer isporučuje potrošačima
+/tests            export-ignore
+/phpunit.xml.dist export-ignore
+/CLAUDE.md        export-ignore
+/.gitattributes   export-ignore
+/.gitignore       export-ignore

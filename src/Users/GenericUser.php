@@ -46,4 +46,30 @@ final class GenericUser implements UserInterface
     {
         return $this->attributes;
     }
+
+    /**
+     * Vrijednost kolone iz `users` tabele, ili null ako kolona ne postoji.
+     * Lozinka je izuzeta - do nje se dolazi samo kroz getUserPassword().
+     */
+    public function get(string $key): mixed
+    {
+        if ($key === 'password') {
+            return null;
+        }
+
+        return $this->attributes[$key] ?? null;
+    }
+
+    /**
+     * Omogućava $user->first_name i {{ user.first_name }} u Twigu.
+     */
+    public function __get(string $key): mixed
+    {
+        return $this->get($key);
+    }
+
+    public function __isset(string $key): bool
+    {
+        return $this->get($key) !== null;
+    }
 }

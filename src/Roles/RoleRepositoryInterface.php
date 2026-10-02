@@ -11,6 +11,13 @@ interface RoleRepositoryInterface
     public function findBySlug(string $slug): ?RoleInterface;
 
     /**
+     * Sve role, poredane po id-u.
+     *
+     * @return list<RoleInterface>
+     */
+    public function all(): array;
+
+    /**
      * Sve role dodijeljene korisniku (preko role_users pivot tabele).
      *
      * @return list<RoleInterface>
@@ -26,6 +33,14 @@ interface RoleRepositoryInterface
      * Uklanja rolu od korisnika.
      */
     public function removeRole(int $userId, int $roleId): void;
+
+    /**
+     * Postavlja role korisnika tačno na datu listu: uklanja one kojih nema
+     * u listi i dodjeljuje one koje nedostaju. Nepostojeće role se preskaču.
+     *
+     * @param list<int> $roleIds
+     */
+    public function syncRoles(int $userId, array $roleIds): void;
 
     /**
      * @param array{slug: string, name: string, permissions?: array<string,bool>} $attributes
