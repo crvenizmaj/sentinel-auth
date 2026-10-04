@@ -9,6 +9,7 @@ use CrveniZmaj\SentinelAuth\Checkpoints\CheckpointInterface;
 use CrveniZmaj\SentinelAuth\Events\DispatcherInterface;
 use CrveniZmaj\SentinelAuth\Exceptions\AuthenticationException;
 use CrveniZmaj\SentinelAuth\Exceptions\ThrottlingException;
+use CrveniZmaj\SentinelAuth\Hashing\HasherInterface;
 use CrveniZmaj\SentinelAuth\Persistences\PersistenceRepositoryInterface;
 use CrveniZmaj\SentinelAuth\Reminders\ReminderRepositoryInterface;
 use CrveniZmaj\SentinelAuth\Roles\RoleRepositoryInterface;
@@ -26,6 +27,8 @@ final class Sentinel
     /**
      * @param list<CheckpointInterface> $checkpoints Izvršavaju se nakon uspješne
      *        provjere lozinke, redoslijedom kako su navedeni (npr. activation prije throttle).
+     * @param ?HasherInterface $hasher Isti hasher kao u repozitoriju korisnika; koristi se
+     *        samo da prijava nepostojećeg korisnika traje kao i prijava postojećeg.
      */
     public function __construct(
         private readonly UserRepositoryInterface $users,
@@ -36,6 +39,7 @@ final class Sentinel
         private readonly ThrottleRepositoryInterface $throttle,
         private readonly DispatcherInterface $dispatcher,
         private readonly array $checkpoints = [],
+        private readonly ?HasherInterface $hasher = null,
     ) {
     }
 
@@ -63,6 +67,8 @@ final class Sentinel
         $user = $this->users->findByCredentials($credentials);
 
         if ($user === null) {
+            $this->spendHashTime($credentials);
+
             $this->throttle->log(null, $ip, false);
 
             throw new AuthenticationException('Neispravni podaci za prijavu.');
@@ -154,9 +160,11 @@ final class Sentinel
     public function activate(int $userId, string $code): bool
     {
         $completed = $this->activations->complete($userId, $code);
+        $user      = $completed ? $this->users->findById($userId) : null;
 
-        if ($completed) {
-            $this->dispatcher->fire('sentinel.activated', [$userId]);
+        // Isti payload kao kod register(..., true): [UserInterface].
+        if ($user !== null) {
+            $this->dispatcher->fire('sentinel.activated', [$user]);
         }
 
         return $completed;
@@ -179,10 +187,13 @@ final class Sentinel
      * Kompletira reset lozinke. Pri uspjehu, briše SVE persistence kodove
      * korisnika (logout everywhere) - standardna sigurnosna mjera, jer
      * promjena lozinke obično znači "neko drugi je možda imao pristup".
+     *
+     * @throws \InvalidArgumentException Nevažeća nova lozinka; kod tada ostaje
+     *                                   važeći, pa korisnik može pokušati ponovo.
      */
     public function resetPassword(int $userId, string $code, string $newPassword): bool
     {
-        if (! $this->reminders->complete($userId, $code)) {
+        if (! $this->reminders->exists($userId, $code)) {
             return false;
         }
 
@@ -192,11 +203,15 @@ final class Sentinel
             return false;
         }
 
+        // Kod se troši tek nakon što je lozinka promijenjena: ako update()
+        // odbije lozinku, kod ostaje važeći.
         $this->users->update($user, ['password' => $newPassword]);
+
+        $this->reminders->complete($userId, $code);
 
         $this->persistences->flush($userId);
 
-        $this->dispatcher->fire('sentinel.password.reset', [$userId]);
+        $this->dispatcher->fire('sentinel.password.reset', [$user]);
 
         return true;
     }
@@ -228,6 +243,24 @@ final class Sentinel
         }
 
         return false;
+    }
+
+    /**
+     * Za nepostojećeg korisnika troši približno isto vrijeme kao provjera
+     * lozinke, da se iz vremena odgovora ne može zaključiti da li nalog
+     * postoji. Granice ulaza su iste kao u PdoUserRepository::validateCredentials().
+     *
+     * @param array<string,mixed> $credentials
+     */
+    private function spendHashTime(array $credentials): void
+    {
+        $password = $credentials['password'] ?? null;
+
+        if ($this->hasher === null || ! is_string($password) || $password === '' || strlen($password) > 4096) {
+            return;
+        }
+
+        $this->hasher->hash($password);
     }
 
     public function getUserRepository(): UserRepositoryInterface

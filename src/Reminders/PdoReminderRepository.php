@@ -4,10 +4,16 @@ declare(strict_types=1);
 
 namespace CrveniZmaj\SentinelAuth\Reminders;
 
+use CrveniZmaj\SentinelAuth\ValidatesCode;
 use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
 
+/**
+ * U koloni `code` se čuva SHA-256 koda, a korisniku se šalje sam kod, pa
+ * curenje baze ne daje upotrebljive linkove za reset lozinke.
+ */
 final class PdoReminderRepository implements ReminderRepositoryInterface
 {
+    use ValidatesCode;
     use ValidatesIdentifier;
 
     private readonly string $table;
@@ -39,6 +45,14 @@ final class PdoReminderRepository implements ReminderRepositoryInterface
             throw new \InvalidArgumentException('userId mora biti pozitivan cijeli broj.');
         }
 
+        // Važi samo posljednji zatraženi kod - stariji linkovi iz emailova
+        // (npr. iz ranije kompromitovanog sandučeta) prestaju da rade.
+        $stmt = $this->pdo->prepare(
+            "DELETE FROM {$this->table} WHERE user_id = :user_id AND completed = 0"
+        );
+        $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
+        $stmt->execute();
+
         $code = bin2hex(random_bytes(32));
 
         $stmt = $this->pdo->prepare(
@@ -46,7 +60,7 @@ final class PdoReminderRepository implements ReminderRepositoryInterface
              VALUES (:user_id, :code, 0, NOW(6), NOW(6))"
         );
         $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
-        $stmt->bindValue(':code', $code, \PDO::PARAM_STR);
+        $stmt->bindValue(':code', hash('sha256', $code), \PDO::PARAM_STR);
         $stmt->execute();
 
         return $code;
@@ -61,12 +75,11 @@ final class PdoReminderRepository implements ReminderRepositoryInterface
         $stmt = $this->pdo->prepare(
             "SELECT 1 FROM {$this->table}
              WHERE user_id = :user_id AND code = :code AND completed = 0
-               AND created_at > :not_before
+               AND created_at > NOW(6) - INTERVAL {$this->expiresMinutes} MINUTE
              LIMIT 1"
         );
         $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
-        $stmt->bindValue(':code', $code, \PDO::PARAM_STR);
-        $stmt->bindValue(':not_before', $this->expiryThreshold(), \PDO::PARAM_STR);
+        $stmt->bindValue(':code', hash('sha256', $code), \PDO::PARAM_STR);
         $stmt->execute();
 
         return $stmt->fetchColumn() !== false;
@@ -82,11 +95,10 @@ final class PdoReminderRepository implements ReminderRepositoryInterface
             "UPDATE {$this->table}
              SET completed = 1, completed_at = NOW(6)
              WHERE user_id = :user_id AND code = :code AND completed = 0
-               AND created_at > :not_before"
+               AND created_at > NOW(6) - INTERVAL {$this->expiresMinutes} MINUTE"
         );
         $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
-        $stmt->bindValue(':code', $code, \PDO::PARAM_STR);
-        $stmt->bindValue(':not_before', $this->expiryThreshold(), \PDO::PARAM_STR);
+        $stmt->bindValue(':code', hash('sha256', $code), \PDO::PARAM_STR);
         $stmt->execute();
 
         return $stmt->rowCount() > 0;
@@ -104,23 +116,10 @@ final class PdoReminderRepository implements ReminderRepositoryInterface
     public function removeExpired(): int
     {
         $stmt = $this->pdo->prepare(
-            "DELETE FROM {$this->table} WHERE completed = 0 AND created_at <= :not_before"
+            "DELETE FROM {$this->table} WHERE completed = 0 AND created_at <= NOW(6) - INTERVAL {$this->expiresMinutes} MINUTE"
         );
-        $stmt->bindValue(':not_before', $this->expiryThreshold(), \PDO::PARAM_STR);
         $stmt->execute();
 
         return $stmt->rowCount();
-    }
-
-    private function isValidCode(string $code): bool
-    {
-        return preg_match('/^[a-f0-9]{64}$/', $code) === 1;
-    }
-
-    private function expiryThreshold(): string
-    {
-        return (new \DateTimeImmutable())
-            ->sub(new \DateInterval("PT{$this->expiresMinutes}M"))
-            ->format('Y-m-d H:i:s.u');
     }
 }

@@ -4,22 +4,35 @@ declare(strict_types=1);
 
 namespace CrveniZmaj\SentinelAuth\Persistences;
 
+use CrveniZmaj\SentinelAuth\ValidatesCode;
 use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
 
 final class PdoPersistenceRepository implements PersistenceRepositoryInterface
 {
+    use ValidatesCode;
     use ValidatesIdentifier;
 
     private readonly string $table;
 
+    /** Koliko minuta od izdavanja je persistence kod važeći. */
+    private readonly int $expiresMinutes;
+
     /**
-     * @param array{table?: string} $config
+     * @param array{table?: string, expires_minutes?: int} $config
      */
     public function __construct(
         private readonly \PDO $pdo,
         array $config = [],
     ) {
         $this->table = $this->validateIdentifier($config['table'] ?? 'persistences', 'persistences table');
+
+        $expiresMinutes = $config['expires_minutes'] ?? 43200; // 30 dana default
+
+        if ($expiresMinutes <= 0) {
+            throw new \InvalidArgumentException('expires_minutes mora biti pozitivan broj.');
+        }
+
+        $this->expiresMinutes = $expiresMinutes;
     }
 
     public function check(string $code): ?int
@@ -29,7 +42,9 @@ final class PdoPersistenceRepository implements PersistenceRepositoryInterface
         }
 
         $stmt = $this->pdo->prepare(
-            "SELECT user_id FROM {$this->table} WHERE code = :code LIMIT 1"
+            "SELECT user_id FROM {$this->table}
+             WHERE code = :code AND created_at > NOW(6) - INTERVAL {$this->expiresMinutes} MINUTE
+             LIMIT 1"
         );
         $stmt->bindValue(':code', $code, \PDO::PARAM_STR);
         $stmt->execute();
@@ -92,8 +107,13 @@ final class PdoPersistenceRepository implements PersistenceRepositoryInterface
         $stmt->execute();
     }
 
-    private function isValidCode(string $code): bool
+    public function removeExpired(): int
     {
-        return preg_match('/^[a-f0-9]{64}$/', $code) === 1;
+        $stmt = $this->pdo->prepare(
+            "DELETE FROM {$this->table} WHERE created_at <= NOW(6) - INTERVAL {$this->expiresMinutes} MINUTE"
+        );
+        $stmt->execute();
+
+        return $stmt->rowCount();
     }
 }

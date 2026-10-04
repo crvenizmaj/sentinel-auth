@@ -29,6 +29,14 @@ abstract class DatabaseTestCase extends TestCase
         'throttle'     => 'sa_test_throttle',
     ];
 
+    /**
+     * Dodatne tabele pojedinog testa. Brišu se prije zajedničkih, jer mogu
+     * imati strani ključ na users.
+     *
+     * @var list<string>
+     */
+    protected const EXTRA_TABLES = [];
+
     protected \PDO $pdo;
 
     protected function setUp(): void
@@ -46,8 +54,43 @@ abstract class DatabaseTestCase extends TestCase
             [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION],
         );
 
+        $this->recreateTables(dirname(__DIR__) . '/database/schema.sql');
+    }
+
+    /**
+     * Briše testne tabele i pravi ih iz datih SQL datoteka, redom.
+     */
+    protected function recreateTables(string ...$sqlFiles): void
+    {
         $this->dropTables();
-        $this->createTables();
+
+        foreach ($sqlFiles as $file) {
+            $this->loadSql($file);
+        }
+    }
+
+    /**
+     * Izvršava SQL datoteku nad testnim tabelama: nazivi tabela (`users`, ...)
+     * dobijaju prefiks sa_test_, a linije komentara se preskaču.
+     */
+    protected function loadSql(string $file): void
+    {
+        $sql = (string) file_get_contents($file);
+
+        $sql = implode("\n", array_filter(
+            explode("\n", $sql),
+            static fn (string $line): bool => ! str_starts_with(ltrim($line), '--'),
+        ));
+
+        foreach (self::TABLES as $name => $prefixed) {
+            $sql = str_replace("`{$name}`", "`{$prefixed}`", $sql);
+        }
+
+        foreach (preg_split('/;\s*(?:\n|$)/', $sql) ?: [] as $statement) {
+            if (trim($statement) !== '') {
+                $this->pdo->exec($statement);
+            }
+        }
     }
 
     protected function tearDown(): void
@@ -103,70 +146,12 @@ abstract class DatabaseTestCase extends TestCase
 
     private function dropTables(): void
     {
+        foreach (static::EXTRA_TABLES as $table) {
+            $this->pdo->exec('DROP TABLE IF EXISTS ' . $table);
+        }
+
         foreach (['throttle', 'reminders', 'activations', 'persistences', 'role_users', 'roles', 'users'] as $table) {
             $this->pdo->exec('DROP TABLE IF EXISTS ' . self::TABLES[$table]);
         }
-    }
-
-    private function createTables(): void
-    {
-        $t      = self::TABLES;
-        $suffix = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
-        $stamps = '`created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                   `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP';
-
-        $this->pdo->exec("CREATE TABLE {$t['users']} (
-            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-            `email` VARCHAR(255) NOT NULL UNIQUE,
-            `password` VARCHAR(255) NOT NULL,
-            `permissions` TEXT NULL,
-            `last_login` TIMESTAMP NULL,
-            `first_name` VARCHAR(100) NULL,
-            `last_name` VARCHAR(100) NULL,
-            {$stamps}
-        ) {$suffix}");
-
-        $this->pdo->exec("CREATE TABLE {$t['roles']} (
-            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-            `slug` VARCHAR(100) NOT NULL UNIQUE,
-            `name` VARCHAR(255) NOT NULL,
-            `permissions` TEXT NULL,
-            {$stamps}
-        ) {$suffix}");
-
-        $this->pdo->exec("CREATE TABLE {$t['role_users']} (
-            `user_id` INT UNSIGNED NOT NULL,
-            `role_id` INT UNSIGNED NOT NULL,
-            {$stamps},
-            PRIMARY KEY (`user_id`, `role_id`)
-        ) {$suffix}");
-
-        $this->pdo->exec("CREATE TABLE {$t['persistences']} (
-            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-            `user_id` INT UNSIGNED NOT NULL,
-            `code` VARCHAR(255) NOT NULL UNIQUE,
-            {$stamps}
-        ) {$suffix}");
-
-        foreach (['activations', 'reminders'] as $table) {
-            $this->pdo->exec("CREATE TABLE {$t[$table]} (
-                `id` INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-                `user_id` INT UNSIGNED NOT NULL,
-                `code` VARCHAR(255) NOT NULL,
-                `completed` TINYINT(1) NOT NULL DEFAULT 0,
-                `completed_at` TIMESTAMP NULL,
-                {$stamps}
-            ) {$suffix}");
-        }
-
-        $this->pdo->exec("CREATE TABLE {$t['throttle']} (
-            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-            `user_id` INT UNSIGNED NULL,
-            `type` VARCHAR(50) NOT NULL,
-            `ip` VARCHAR(45) NULL,
-            {$stamps},
-            INDEX `idx_user_id` (`user_id`),
-            INDEX `idx_type` (`type`)
-        ) {$suffix}");
     }
 }

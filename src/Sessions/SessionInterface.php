@@ -27,4 +27,10 @@ interface SessionInterface
      * Uklanja vrijednost spremljenu pod dati ključ.
      */
     public function forget(string $key): void;
+
+    /**
+     * Daje sesiji novi ID i zadržava njene podatke, a stari ID poništava.
+     * SessionGuard je poziva pri prijavi (zaštita od session fixation).
+     */
+    public function regenerate(): void;
 }

@@ -15,6 +15,16 @@ final class PdoRoleRepository implements RoleRepositoryInterface
     private readonly string $roleUsersTable;
 
     /**
+     * Role po korisniku, da can()/inRole() ne idu u bazu pri svakoj provjeri.
+     * Prazni se pri svakoj izmjeni rola kroz ovaj repozitorij. Izmjene iz
+     * drugog procesa vidi tek nova instanca, što je pod PHP-FPM sljedeći zahtjev;
+     * dugotrajni procesi (workeri) treba da prave instancu po poslu.
+     *
+     * @var array<int,list<RoleInterface>>
+     */
+    private array $rolesForUser = [];
+
+    /**
      * @param array{roles_table?: string, role_users_table?: string} $config
      */
     public function __construct(
@@ -80,6 +90,10 @@ final class PdoRoleRepository implements RoleRepositoryInterface
             return [];
         }
 
+        if (isset($this->rolesForUser[$userId])) {
+            return $this->rolesForUser[$userId];
+        }
+
         $stmt = $this->pdo->prepare(
             "SELECT r.* FROM {$this->rolesTable} r
              INNER JOIN {$this->roleUsersTable} ru ON ru.role_id = r.id
@@ -94,7 +108,7 @@ final class PdoRoleRepository implements RoleRepositoryInterface
             $roles[] = $this->hydrate($row);
         }
 
-        return $roles;
+        return $this->rolesForUser[$userId] = $roles;
     }
 
     public function assignRole(int $userId, int $roleId): void
@@ -112,6 +126,8 @@ final class PdoRoleRepository implements RoleRepositoryInterface
         $stmt->bindValue(':role_id', $roleId, \PDO::PARAM_INT);
         $stmt->execute();
 
+        unset($this->rolesForUser[$userId]);
+
         $this->dispatcher->fire('sentinel.role.assigned', [$userId, $roleId]);
     }
 
@@ -127,6 +143,8 @@ final class PdoRoleRepository implements RoleRepositoryInterface
         $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
         $stmt->bindValue(':role_id', $roleId, \PDO::PARAM_INT);
         $stmt->execute();
+
+        unset($this->rolesForUser[$userId]);
 
         $this->dispatcher->fire('sentinel.role.removed', [$userId, $roleId]);
     }
@@ -247,6 +265,9 @@ final class PdoRoleRepository implements RoleRepositoryInterface
         }
 
         $stmt->execute();
+
+        // Permisije ili slug role su se promijenili za sve njene korisnike.
+        $this->rolesForUser = [];
 
         $updated = $this->findById($role->getRoleId());
 

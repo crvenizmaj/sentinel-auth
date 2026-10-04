@@ -46,8 +46,8 @@ final class ThrottleLogTest extends DatabaseTestCase
         $this->ageAttempts(30);
         $status = $this->throttle->check(1, self::IP);
         self::assertFalse($status->allowed);
-        // 31, a ne 30: MySQL zaokružuje NOW(6) pri upisu u TIMESTAMP kolonu,
-        // pa upisano vrijeme može biti do sekundu ispred stvarnog.
+        // 31, a ne 30: ako je created_at bez decimala (TIMESTAMP/DATETIME),
+        // MySQL zaokružuje NOW(6), pa upisano vrijeme može biti sekundu ispred.
         self::assertLessThanOrEqual(31, $status->retryAfterSeconds);
 
         $this->ageAttempts(31);
@@ -105,6 +105,74 @@ final class ThrottleLogTest extends DatabaseTestCase
         $this->ageAttempts(3601);
 
         self::assertTrue($this->throttle->check(1, self::IP)->allowed);
+    }
+
+    public function testAdresaSaPodrazumijevanimPragovimaDobijaBan(): void
+    {
+        // 20 brzih promašaja, pa po jedan čim istekne čekanje od 5 min.
+        $this->fail_(null, self::IP, 20);
+
+        for ($i = 0; $i < 10; $i++) {
+            self::assertFalse($this->throttle->check(null, self::IP)->allowed);
+            $this->ageAttempts(301);
+            self::assertTrue($this->throttle->check(null, self::IP)->allowed, 'čekanje od 5 min je isteklo');
+            $this->fail_(null, self::IP, 1);
+        }
+
+        // Ranije je sljedeći nivo (40) bio nedostižan, jer u prozoru od 60 min
+        // stane najviše ~32 promašaja, a ban (100) pogotovo.
+        $status = $this->throttle->check(null, self::IP);
+        self::assertFalse($status->allowed);
+        self::assertGreaterThan(86000, $status->retryAfterSeconds, '30. promašaj donosi ban od 24 h');
+    }
+
+    public function testBanTrajeDuzeOdProzora(): void
+    {
+        $throttle = new PdoThrottleRepositoryLog($this->pdo, [
+            'table'                   => self::TABLES['throttle'],
+            'ip_ban_threshold'        => 3,
+            'ban_retry_after_seconds' => 7200,
+        ]);
+
+        for ($i = 0; $i < 3; $i++) {
+            $throttle->log(null, self::IP, false);
+        }
+
+        $status = $throttle->check(null, self::IP);
+        self::assertFalse($status->allowed);
+        self::assertStringEndsWith('2 h.', (string) $status->reason);
+
+        // Ranije je blokada nestajala čim promašaji ispadnu iz prozora od 60 min.
+        $this->ageAttempts(3700);
+        $status = $throttle->check(null, self::IP);
+        self::assertFalse($status->allowed, 'ban važi i nakon isteka prozora');
+        self::assertGreaterThan(3400, $status->retryAfterSeconds);
+        self::assertLessThanOrEqual(3501, $status->retryAfterSeconds);
+        self::assertTrue($throttle->check(null, self::OTHER_IP)->allowed, 'druga adresa nije pogođena');
+
+        $this->ageAttempts(3501);
+        self::assertTrue($throttle->check(null, self::IP)->allowed, 'nakon 2 h ban je istekao');
+    }
+
+    public function testRemoveExpiredBriseSamoRedoveVanProzora(): void
+    {
+        $throttle = new PdoThrottleRepositoryLog($this->pdo, [
+            'table'                   => self::TABLES['throttle'],
+            'ip_ban_threshold'        => 3,
+            'ban_retry_after_seconds' => 7200,
+        ]);
+
+        for ($i = 0; $i < 3; $i++) {
+            $throttle->log(null, self::IP, false);   // 3 promašaja + ban red
+        }
+
+        $this->ageAttempts(3700);                    // promašaji van prozora, ban još traje
+        $throttle->log(1, self::OTHER_IP, false);
+
+        self::assertSame(3, $throttle->removeExpired());
+        self::assertSame(1, $this->countRows('throttle', "type = 'ban'"));
+        self::assertSame(1, $this->countRows('throttle', "type = 'login_failed'"));
+        self::assertFalse($throttle->check(null, self::IP)->allowed, 'ban i dalje važi');
     }
 
     public function testPorukaJeIstaZaKorisnikaIAdresu(): void

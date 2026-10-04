@@ -44,10 +44,7 @@ final class SessionGuard
         $code   = $result['persistence_code'];
 
         // Novi ID sesije nakon prijave - zaštita od session fixation.
-        if (session_status() === \PHP_SESSION_ACTIVE) {
-            session_regenerate_id(true);
-        }
-
+        $this->session->regenerate();
         $this->session->put(self::SESSION_KEY, $code);
 
         if ($remember) {
@@ -71,11 +68,13 @@ final class SessionGuard
 
         $this->resolved = true;
 
-        $code = $this->session->get(self::SESSION_KEY);
+        $code       = $this->session->get(self::SESSION_KEY);
+        $fromCookie = false;
 
         if ($code === null) {
-            $cookie = $_COOKIE[$this->rememberCookie] ?? null;
-            $code   = is_string($cookie) ? $cookie : null;
+            $cookie     = $_COOKIE[$this->rememberCookie] ?? null;
+            $code       = is_string($cookie) ? $cookie : null;
+            $fromCookie = $code !== null;
         }
 
         if ($code === null) {
@@ -91,7 +90,12 @@ final class SessionGuard
             return null;
         }
 
-        $this->session->put(self::SESSION_KEY, $code);
+        if ($fromCookie) {
+            // Prijava iz kolačića je nova prijava u ovoj sesiji, pa i ona
+            // dobija novi ID sesije, kao authenticate().
+            $this->session->regenerate();
+            $this->session->put(self::SESSION_KEY, $code);
+        }
 
         return $this->current = $user;
     }

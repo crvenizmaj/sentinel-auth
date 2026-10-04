@@ -14,6 +14,11 @@ use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
  *
  * Šema se NE mijenja - ova klasa radi nad postojećim kolonama
  * (attempts, suspended, banned, last_attempt_at, suspended_at).
+ *
+ * Čekanje se računa od posljednjeg neuspješnog pokušaja. Uspješna prijava
+ * resetuje samo korisnički red; IP i globalni brojač kreću od nule kada od
+ * kraja čekanja prođe window_minutes bez novog promašaja. Ban (banned = 1)
+ * ne ističe - skida ga administrator.
  */
 final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
 {
@@ -33,12 +38,13 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
     private readonly int $ipBanThreshold;
     private readonly int $userBanThreshold;
 
-    /** Maksimalna dužina IP stringa koju prihvatamo (IPv6 max je 45 karaktera). */
-    private const MAX_IP_LENGTH = 45;
+    /** Minute mirovanja nakon kraja čekanja poslije kojih brojač kreće od nule. */
+    private readonly int $windowMinutes;
 
     /**
      * @param array{
      *     table?: string,
+     *     window_minutes?: int,
      *     global_thresholds?: array<int,int>,
      *     ip_thresholds?: array<int,int>,
      *     user_thresholds?: array<int,int>,
@@ -52,6 +58,14 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
         array $config = [],
     ) {
         $this->table = $this->validateIdentifier($config['table'] ?? 'throttle', 'throttle table');
+
+        $windowMinutes = $config['window_minutes'] ?? 60;
+
+        if ($windowMinutes <= 0) {
+            throw new \InvalidArgumentException('window_minutes mora biti pozitivan broj.');
+        }
+
+        $this->windowMinutes = $windowMinutes;
 
         $this->globalThresholds = $this->validateThresholds($config['global_thresholds'] ?? [
             500  => 60,
@@ -88,23 +102,26 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
             }
 
             if ((int) ($row['banned'] ?? 0) === 1) {
-                return ThrottleStatus::blocked(0, "Pristup je zabranjen. Kontaktirajte podršku.");
+                // Ban ne ističe sam - skida ga administrator.
+                return ThrottleStatus::blocked(
+                    0,
+                    'Pristup je blokiran zbog previše neuspješnih pokušaja prijave. '
+                    . 'Obratite se administratoru da omogući pristup.',
+                );
             }
 
-            $attempts = $this->toInt($row['attempts'] ?? 0);
+            if ($this->isExpired($row, $thresholds)) {
+                continue;
+            }
 
-            $delay = $this->resolveDelaySeconds($thresholds, $attempts);
+            // Čekanje teče od posljednjeg neuspješnog pokušaja, kao u Log strategiji.
+            // Pokušaj tokom blokade se ne upisuje (Sentinel prvo zove check()),
+            // pa korisnik ne može sam sebi produžavati blokadu.
+            $attempts   = $this->toInt($row['attempts'] ?? 0);
+            $retryAfter = $this->resolveDelaySeconds($thresholds, $attempts) - $this->toInt($row['since_last']);
 
-            if ($delay > 0 && ($row['suspended_at'] ?? null) !== null) {
-                $suspendedAt = new \DateTimeImmutable((string) $row['suspended_at']);
-                $retryAt     = $suspendedAt->add(new \DateInterval("PT{$delay}S"));
-                $now         = new \DateTimeImmutable();
-
-                if ($retryAt > $now) {
-                    $retryAfter = $retryAt->getTimestamp() - $now->getTimestamp();
-
-                    return ThrottleStatus::blocked($retryAfter, $this->blockedMessage($retryAfter));
-                }
+            if ($retryAfter > 0) {
+                return ThrottleStatus::blocked($retryAfter, $this->blockedMessage($retryAfter));
             }
         }
 
@@ -121,16 +138,22 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
             $row = $this->findRow($type, $userScope, $ipScope);
 
             if ($successful) {
-                if ($row !== null && ($this->toInt($row['attempts'] ?? 0) !== 0 || (int) ($row['suspended'] ?? 0) !== 0)) {
+                // Uspjeh poništava samo promašaje tog korisnika. IP i globalni
+                // brojač ostaju, inače bi napadač prijavom na vlastiti nalog
+                // poništavao limit adrese; njih gasi mirovanje (isExpired).
+                if ($type === 'user' && $row !== null
+                    && ($this->toInt($row['attempts'] ?? 0) !== 0 || (int) ($row['suspended'] ?? 0) !== 0)
+                ) {
                     $this->resetRow((int) $row['id']);
                 }
 
                 continue;
             }
 
-            $attempts = $row !== null ? $this->toInt($row['attempts'] ?? 0) + 1 : 1;
+            $previous = $row !== null && ! $this->isExpired($row, $thresholds) ? $this->toInt($row['attempts'] ?? 0) : 0;
+            $attempts = $previous + 1;
             $suspend  = $this->resolveDelaySeconds($thresholds, $attempts) > 0 ? 1 : 0;
-            $ban      = $this->isBanThreshold($thresholds, $attempts, $banThreshold) ? 1 : 0;
+            $ban      = (int) ($row['banned'] ?? 0) === 1 || $this->isBanThreshold($thresholds, $attempts, $banThreshold) ? 1 : 0;
 
             if ($row === null) {
                 $this->insertRow($type, $userScope, $ipScope, $attempts, $suspend, $ban);
@@ -138,6 +161,26 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
                 $this->updateRow((int) $row['id'], $attempts, $suspend, $ban);
             }
         }
+    }
+
+    /**
+     * Brojač je istekao kada je od kraja čekanja prošlo window_minutes bez
+     * novog promašaja (ili kada promašaja nikad nije bilo). Mirovanje se mjeri
+     * od kraja čekanja, a ne od promašaja, da bi viši pragovi bili dostižni
+     * i kada je čekanje duže od prozora.
+     *
+     * @param array<string,mixed> $row
+     * @param array<int,int>      $thresholds
+     */
+    private function isExpired(array $row, array $thresholds): bool
+    {
+        if ($row['since_last'] === null) {
+            return true;
+        }
+
+        $delay = $this->resolveDelaySeconds($thresholds, $this->toInt($row['attempts'] ?? 0));
+
+        return $this->toInt($row['since_last']) >= $delay + $this->windowMinutes * 60;
     }
 
     /**
@@ -158,13 +201,24 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
     }
 
     /**
+     * Red sa dodatnom kolonom since_last: sekunde od posljednjeg pokušaja,
+     * koje računa baza istim satom kojim upisuje last_attempt_at.
+     *
+     * Ako za isti nivo postoji više redova (istovremeni prvi promašaji, ili
+     * redovi koje je upisao Cartalyst Sentinel nad istom tabelom), ORDER BY id
+     * osigurava da se uvijek čita i mijenja isti red.
+     *
      * @return array<string,mixed>|null
      */
     private function findRow(string $type, ?int $userId, ?string $ip): ?array
     {
-        $conditions = ['type = :type'];
-
-        $stmt = $this->buildStatement($type, $userId, $ip, "SELECT * FROM {$this->table} WHERE %s LIMIT 1");
+        $stmt = $this->buildStatement(
+            $type,
+            $userId,
+            $ip,
+            "SELECT *, TIMESTAMPDIFF(SECOND, last_attempt_at, NOW()) AS since_last
+             FROM {$this->table} WHERE %s ORDER BY id LIMIT 1",
+        );
         $stmt->execute();
 
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -216,7 +270,8 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
             "INSERT INTO {$this->table}
                 (user_id, type, ip, attempts, suspended, banned, last_attempt_at, suspended_at, created_at, updated_at)
              VALUES
-                (:user_id, :type, :ip, :attempts, :suspended, :banned, NOW(), :suspended_at, NOW(), NOW())"
+                (:user_id, :type, :ip, :attempts, :suspended, :banned, NOW(),
+                 CASE WHEN :suspended2 = 1 THEN NOW() ELSE NULL END, NOW(), NOW())"
         );
 
         if ($userId === null) {
@@ -235,29 +290,24 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
 
         $stmt->bindValue(':attempts', $attempts, \PDO::PARAM_INT);
         $stmt->bindValue(':suspended', $suspended, \PDO::PARAM_INT);
+        $stmt->bindValue(':suspended2', $suspended, \PDO::PARAM_INT);
         $stmt->bindValue(':banned', $banned, \PDO::PARAM_INT);
-
-        if ($suspended === 1) {
-            $stmt->bindValue(':suspended_at', (new \DateTimeImmutable())->format('Y-m-d H:i:s'), \PDO::PARAM_STR);
-        } else {
-            $stmt->bindValue(':suspended_at', null, \PDO::PARAM_NULL);
-        }
-
         $stmt->execute();
     }
 
     private function updateRow(int $id, int $attempts, int $suspended, int $banned): void
     {
-        // suspended_at se osvježava SAMO kad pokušaj prelazi u suspendovano stanje
-        // (ne na svaki failed pokušaj dok je već suspendovan) - inače bi korisnik
-        // mogao "produžavati" svoju vlastitu blokadu unedogled slanjem pokušaja.
+        // suspended_at bilježi kada je red ušao u suspendovano stanje i služi
+        // samo kao informacija; čekanje se računa od last_attempt_at.
+        // MySQL dodjele u SET izvršava slijeva nadesno, pa suspended_at mora
+        // ići prije suspended, dok kolona još ima staru vrijednost.
         $stmt = $this->pdo->prepare(
             "UPDATE {$this->table}
-             SET attempts = :attempts,
+             SET suspended_at = CASE WHEN :suspended2 = 1 AND suspended = 0 THEN NOW() ELSE suspended_at END,
+                 attempts = :attempts,
                  suspended = :suspended,
                  banned = :banned,
                  last_attempt_at = NOW(),
-                 suspended_at = CASE WHEN :suspended2 = 1 AND suspended = 0 THEN NOW() ELSE suspended_at END,
                  updated_at = NOW()
              WHERE id = :id"
         );
@@ -280,15 +330,6 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
         $stmt->execute();
     }
 
-    private function isValidIp(string $ip): bool
-    {
-        if ($ip === '' || strlen($ip) > self::MAX_IP_LENGTH) {
-            return false;
-        }
-
-        return filter_var($ip, FILTER_VALIDATE_IP) !== false;
-    }
-
     /**
      * Podaci iz baze (npr. `attempts`) mogu teoretski stići kao string
      * (zavisno od PDO drivera/fetch moda) - eksplicitna konverzija sa
@@ -306,21 +347,5 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
         }
 
         throw new \UnexpectedValueException('Očekivana numerička vrijednost iz throttle tabele, dobijeno: ' . get_debug_type($value));
-    }
-
-    /**
-     * @param array<int,int> $thresholds
-     *
-     * @return array<int,int>
-     */
-    private function validateThresholds(array $thresholds): array
-    {
-        foreach ($thresholds as $key => $value) {
-            if (! is_int($key) || $key < 0 || ! is_int($value) || $value < 0) {
-                throw new \InvalidArgumentException('Threshold konfiguracija mora biti array<non-negative-int, non-negative-int>.');
-            }
-        }
-
-        return $thresholds;
     }
 }

@@ -15,8 +15,9 @@ namespace CrveniZmaj\SentinelAuth\Sessions;
  * Sigurnosne napomene:
  * - Session ID se generiše sa random_bytes() (kriptografski siguran), 32 bajta -> 64 hex karaktera.
  * - Kolačić se postavlja sa httponly + secure + samesite=Lax po defaultu.
- * - TTL u Memcached-u se refresh-uje (touch) pri svakom get/put pozivu (sliding expiration),
- *   što odgovara ponašanju standardnih PHP sesija.
+ * - TTL u Memcached-u i rok kolačića se produžavaju jednom po zahtjevu, pri prvom
+ *   čitanju postojeće sesije (sliding expiration), kao kod standardnih PHP sesija.
+ * - regenerate() prebacuje podatke pod novi ID i briše stari ključ.
  */
 final class MemcachedSession implements SessionInterface
 {
@@ -59,6 +60,19 @@ final class MemcachedSession implements SessionInterface
         $this->saveData($data);
     }
 
+    public function regenerate(): void
+    {
+        $data  = $this->loadData();
+        $oldId = $this->resolveSessionId(createIfMissing: false);
+
+        if ($oldId !== null) {
+            $this->memcached->delete($this->keyPrefix . $oldId);
+        }
+
+        $this->startNewSession();
+        $this->saveData($data);
+    }
+
     /**
      * @return array<string,string>
      */
@@ -86,7 +100,10 @@ final class MemcachedSession implements SessionInterface
         }
 
         // Touch da produžimo TTL (sliding expiration), tiho - ne blokira na grešci.
+        // Kolačić se produžava zajedno sa podacima, inače bi istekao ttlSeconds
+        // nakon nastanka sesije bez obzira na aktivnost.
         $this->memcached->touch($this->keyPrefix . $id, $this->ttlSeconds);
+        $this->setSessionCookie($id);
 
         /** @var array<string,string> $stored */
         return $this->data = $stored;
@@ -120,9 +137,17 @@ final class MemcachedSession implements SessionInterface
             return null;
         }
 
+        return $this->startNewSession();
+    }
+
+    private function startNewSession(): string
+    {
         $id = bin2hex(random_bytes(32));
 
         $this->setSessionCookie($id);
+
+        // Ostatak zahtjeva (i nova instanca ove klase) vidi novi ID.
+        $_COOKIE[$this->cookieName] = $id;
 
         return $this->sessionId = $id;
     }

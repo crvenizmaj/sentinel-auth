@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace CrveniZmaj\SentinelAuth\Users;
 
 use CrveniZmaj\SentinelAuth\Events\DispatcherInterface;
+use CrveniZmaj\SentinelAuth\Exceptions\UserExistsException;
 use CrveniZmaj\SentinelAuth\Hashing\HasherInterface;
+use CrveniZmaj\SentinelAuth\ValidatesCode;
 use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
 
 /**
@@ -23,6 +25,7 @@ use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
  */
 final class PdoUserRepository implements UserRepositoryInterface
 {
+    use ValidatesCode;
     use ValidatesIdentifier;
 
     private readonly string $usersTable;
@@ -30,6 +33,9 @@ final class PdoUserRepository implements UserRepositoryInterface
 
     /** Da li `users` tabela ima generisanu `email_ci` kolonu (auth_public ima, nnadmin nema). */
     private readonly bool $hasEmailCi;
+
+    /** Koliko minuta od izdavanja je persistence kod važeći (isto kao u PdoPersistenceRepository). */
+    private readonly int $persistenceExpiresMinutes;
 
     /** Maksimalna dužina email-a koju prihvatamo na ulazu (RFC 5321 limit je 254). */
     private const MAX_EMAIL_LENGTH = 254;
@@ -39,6 +45,7 @@ final class PdoUserRepository implements UserRepositoryInterface
      *     users_table?: string,
      *     persistences_table?: string,
      *     has_email_ci?: bool,
+     *     persistence_expires_minutes?: int,
      * } $config
      */
     public function __construct(
@@ -50,6 +57,14 @@ final class PdoUserRepository implements UserRepositoryInterface
         $this->usersTable        = $this->validateIdentifier($config['users_table'] ?? 'users', 'users table');
         $this->persistencesTable = $this->validateIdentifier($config['persistences_table'] ?? 'persistences', 'persistences table');
         $this->hasEmailCi        = $config['has_email_ci'] ?? false;
+
+        $persistenceExpiresMinutes = $config['persistence_expires_minutes'] ?? 43200; // 30 dana default
+
+        if ($persistenceExpiresMinutes <= 0) {
+            throw new \InvalidArgumentException('persistence_expires_minutes mora biti pozitivan broj.');
+        }
+
+        $this->persistenceExpiresMinutes = $persistenceExpiresMinutes;
     }
 
     public function findById(int $id): ?UserInterface
@@ -98,7 +113,7 @@ final class PdoUserRepository implements UserRepositoryInterface
 
     public function findByPersistenceCode(string $code): ?UserInterface
     {
-        if (! $this->isValidPersistenceCode($code)) {
+        if (! $this->isValidCode($code)) {
             return null;
         }
 
@@ -106,6 +121,7 @@ final class PdoUserRepository implements UserRepositoryInterface
             "SELECT u.* FROM {$this->usersTable} u
              INNER JOIN {$this->persistencesTable} p ON p.user_id = u.id
              WHERE p.code = :code
+               AND p.created_at > NOW(6) - INTERVAL {$this->persistenceExpiresMinutes} MINUTE
              LIMIT 1"
         );
         $stmt->bindValue(':code', $code, \PDO::PARAM_STR);
@@ -155,9 +171,8 @@ final class PdoUserRepository implements UserRepositoryInterface
     public function recordLogin(UserInterface $user): bool
     {
         $stmt = $this->pdo->prepare(
-            "UPDATE {$this->usersTable} SET last_login = :now WHERE id = :id"
+            "UPDATE {$this->usersTable} SET last_login = NOW(6) WHERE id = :id"
         );
-        $stmt->bindValue(':now', (new \DateTimeImmutable())->format('Y-m-d H:i:s.u'), \PDO::PARAM_STR);
         $stmt->bindValue(':id', $user->getUserId(), \PDO::PARAM_INT);
 
         return $stmt->execute();
@@ -220,7 +235,7 @@ final class PdoUserRepository implements UserRepositoryInterface
             $stmt->bindValue(":{$key}", $value, $types[$key]);
         }
 
-        $stmt->execute();
+        $this->executeWrite($stmt);
 
         $id = (int) $this->pdo->lastInsertId();
 
@@ -289,7 +304,7 @@ final class PdoUserRepository implements UserRepositoryInterface
             $stmt->bindValue(":{$key}", $value, $types[$key]);
         }
 
-        $stmt->execute();
+        $this->executeWrite($stmt);
 
         $updated = $this->findById($user->getUserId());
 
@@ -300,6 +315,24 @@ final class PdoUserRepository implements UserRepositoryInterface
         $this->dispatcher->fire('sentinel.user.updated', [$updated]);
 
         return $updated;
+    }
+
+    /**
+     * Izvršava INSERT/UPDATE nad users tabelom; zauzet email (MySQL greška
+     * 1062 na ključu sa "email" u nazivu, uključujući email_ci) postaje
+     * UserExistsException, a ostale greške baze prolaze nepromijenjene.
+     */
+    private function executeWrite(\PDOStatement $stmt): void
+    {
+        try {
+            $stmt->execute();
+        } catch (\PDOException $e) {
+            if ((int) ($e->errorInfo[1] ?? 0) === 1062 && str_contains($e->getMessage(), 'email')) {
+                throw new UserExistsException();
+            }
+
+            throw $e;
+        }
     }
 
     /**
@@ -331,11 +364,6 @@ final class PdoUserRepository implements UserRepositoryInterface
         }
 
         return filter_var($email, FILTER_VALIDATE_EMAIL) !== false;
-    }
-
-    private function isValidPersistenceCode(string $code): bool
-    {
-        return preg_match('/^[a-f0-9]{64}$/', $code) === 1;
     }
 
     /**

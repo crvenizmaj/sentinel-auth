@@ -14,7 +14,8 @@ final class GenericUser implements UserInterface
 {
     /**
      * @param array<string,mixed> $attributes Sve kolone iz `users` tabele (kako su pročitane iz baze)
-     * @param array<string,bool>  $permissions Već spojene permisije (user + role), JSON-decoded
+     * @param array<string,bool>  $permissions Direktne permisije iz users.permissions, bez rola
+     *                                         (spajanje sa rolama radi Sentinel::can())
      */
     public function __construct(
         private readonly array $attributes,

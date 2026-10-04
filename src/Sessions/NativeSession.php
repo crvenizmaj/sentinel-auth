@@ -38,4 +38,11 @@ final class NativeSession implements SessionInterface
     {
         unset($_SESSION[$this->key][$key]);
     }
+
+    public function regenerate(): void
+    {
+        if (session_status() === \PHP_SESSION_ACTIVE) {
+            session_regenerate_id(true);
+        }
+    }
 }

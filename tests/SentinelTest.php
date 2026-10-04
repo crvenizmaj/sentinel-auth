@@ -7,6 +7,7 @@ namespace CrveniZmaj\SentinelAuth\Tests;
 use CrveniZmaj\SentinelAuth\Exceptions\AuthenticationException;
 use CrveniZmaj\SentinelAuth\Exceptions\NotActivatedException;
 use CrveniZmaj\SentinelAuth\Exceptions\ThrottlingException;
+use CrveniZmaj\SentinelAuth\Exceptions\UserExistsException;
 use CrveniZmaj\SentinelAuth\Sentinel;
 
 final class SentinelTest extends DatabaseTestCase
@@ -43,6 +44,54 @@ final class SentinelTest extends DatabaseTestCase
         self::assertSame($wrongPassword->getMessage(), $unknownEmail->getMessage());
         self::assertSame(1, $this->countRows('throttle', 'user_id IS NOT NULL'));
         self::assertSame(1, $this->countRows('throttle', 'user_id IS NULL'));
+    }
+
+    public function testNepostojeciEmailTrosiIstiHashKaoPogresnaLozinka(): void
+    {
+        $hasher   = new CountingHasher();
+        $sentinel = $this->sentinel(['hasher' => $hasher]);
+        $this->createUser($sentinel, self::EMAIL);
+
+        $hasher->calls = 0;
+        $this->attempt($sentinel, self::EMAIL, 'pogresna');
+        self::assertSame(1, $hasher->calls, 'pogrešna lozinka: jedna provjera hasha');
+
+        // Ranije je nepostojeći email odbijen bez ikakvog hashiranja, pa je
+        // odgovor bio primjetno brži.
+        $hasher->calls = 0;
+        $this->attempt($sentinel, 'niko@example.com', 'pogresna');
+        self::assertSame(1, $hasher->calls, 'nepostojeći email: jedno hashiranje');
+    }
+
+    public function testZauzetEmailDajeUserExistsException(): void
+    {
+        $sentinel = $this->sentinel();
+        $this->createUser($sentinel, self::EMAIL);
+        $other = $this->createUser($sentinel, 'mara@example.com');
+
+        try {
+            $this->createUser($sentinel, self::EMAIL);
+            self::fail('registracija sa zauzetim emailom mora biti odbijena');
+        } catch (UserExistsException $e) {
+            self::assertInstanceOf(\InvalidArgumentException::class, $e);
+        }
+
+        $this->expectException(UserExistsException::class);
+        $sentinel->getUserRepository()->update($other, ['email' => self::EMAIL]);
+    }
+
+    public function testPrijavaUpisujeLastLoginSatomBaze(): void
+    {
+        $sentinel = $this->sentinel();
+        $this->createUser($sentinel, self::EMAIL);
+
+        $sentinel->authenticate($this->credentials(), self::IP);
+
+        $drift = (int) $this->pdo->query(
+            'SELECT ABS(TIMESTAMPDIFF(SECOND, last_login, NOW())) FROM ' . self::TABLES['users']
+        )->fetchColumn();
+
+        self::assertLessThan(5, $drift);
     }
 
     public function testBlokiranKorisnikDobijaBlokaduIPrijeProvjereLozinke(): void
@@ -126,6 +175,27 @@ final class SentinelTest extends DatabaseTestCase
 
         $roles->syncRoles($user->getUserId(), []);
         self::assertSame([], $roles->getRolesForUser($user->getUserId()));
+    }
+
+    public function testRoleSeCitajuJednomPoZahtjevu(): void
+    {
+        $sentinel = $this->sentinel();
+        $user     = $this->createUser($sentinel, self::EMAIL);
+        $roles    = $sentinel->getRoleRepository();
+
+        $editor = $roles->create(['slug' => 'urednik', 'name' => 'Urednik', 'permissions' => ['articles.*' => true]]);
+        $roles->assignRole($user->getUserId(), $editor->getRoleId());
+        self::assertTrue($sentinel->can($user, 'articles.edit'));
+
+        // Izmjena mimo repozitorija (drugi proces) se ne vidi do novog zahtjeva.
+        $this->pdo->exec('DELETE FROM ' . self::TABLES['role_users']);
+        self::assertTrue($sentinel->inRole($user, 'urednik'), 'role su iz keša');
+        self::assertFalse($this->sentinel()->inRole($user, 'urednik'), 'nova instanca čita bazu');
+
+        // Izmjena kroz repozitorij prazni keš.
+        $roles->assignRole($user->getUserId(), $editor->getRoleId());
+        $roles->update($editor, ['permissions' => ['articles.*' => false]]);
+        self::assertFalse($sentinel->can($user, 'articles.edit'));
     }
 
     public function testKorisnikIzlazeKoloneAliNeLozinku(): void

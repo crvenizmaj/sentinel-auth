@@ -20,7 +20,7 @@ Paket nije na Packagistu, pa se repozitorij navodi u `composer.json` projekta:
         { "type": "vcs", "url": "https://github.com/crveni-zmaj/sentinel-auth" }
     ],
     "require": {
-        "crveni-zmaj/sentinel-auth": "^1.1"
+        "crveni-zmaj/sentinel-auth": "^1.2"
     }
 }
 ```
@@ -52,6 +52,7 @@ $guard = SentinelBootstrapper::createGuard([
     'has_email_ci'      => false,  // true ako tabela users ima kolonu email_ci
     'throttle_strategy' => 'log',  // 'log' | 'stateful'
     'throttle'          => [],     // pragovi, vidi "Pravila blokade"
+    'persistences'      => ['expires_minutes' => 43200], // ne kraće od remember_days
     'activations'       => ['expires_minutes' => 1440],
     'reminders'         => ['expires_minutes' => 60],
     'checkpoints'       => ['activation'],
@@ -70,10 +71,25 @@ kolačiću. Ako aplikacija sama upravlja sesijom, `SentinelBootstrapper::create(
 sa istom konfiguracijom vraća samo `Sentinel` fasadu.
 
 Svi ključevi osim `pdo` su opcioni; gore su prikazane podrazumijevane
-vrijednosti, osim za `checkpoints`, gdje je podrazumijevano
-`['activation', 'throttle']`. Mogu se proslijediti i vlastiti `dispatcher`
+vrijednosti. Mogu se proslijediti i vlastiti `dispatcher`
 (`DispatcherInterface`), `hasher` (`HasherInterface`) i `session`
 (`SessionInterface`).
+
+### Aplikacija koja sama upravlja sesijom
+
+Bez `SessionGuard`-a aplikacija mora sama čuvati `persistence_code` iz
+`authenticate()` (u sesiji, a za "zapamti me" i u kolačiću) i **pri svakom
+zahtjevu** ga provjeriti:
+
+```php
+$user = $sentinel->check($persistenceCode);   // null: kod je opozvan ili istekao
+
+$sentinel->logout($user, $persistenceCode);   // odjava briše kod
+```
+
+Ako aplikacija nakon prijave pamti samo ID korisnika u sesiji, opoziv prijave
+nema učinka dok sesija ne istekne: odjava sa svih uređaja, reset lozinke,
+rok važenja koda i brisanje korisnika ne prekidaju već otvorenu sesiju.
 
 ### Prijava i odjava
 
@@ -127,6 +143,70 @@ Permisije su `array<string,bool>`. Permisije rola se spajaju (bilo koje `true`
 pobjeđuje), a zatim ih permisije korisnika nadjačavaju u oba smjera. Provjerava
 se tačan ključ, pa wildcardi od najspecifičnijeg (`a.b.*`, `a.*`), pa `*`.
 
+Zauzet email u `register()` i `update()` baca `UserExistsException`, a ostali
+neispravni podaci `\InvalidArgumentException` (čija je `UserExistsException`
+podklasa).
+
+### Reset lozinke
+
+```php
+$code = $sentinel->requestPasswordReset($user);   // šalje se korisniku, važi 1 h
+
+$sentinel->resetPassword($userId, $code, $novaLozinka);   // false: kod ne važi
+```
+
+Novi kod poništava ranije neiskorištene. Uspješan reset odjavljuje korisnika
+sa svih uređaja. Neispravna nova lozinka baca `\InvalidArgumentException`, a
+kod ostaje važeći. Promjena lozinke kroz `update()` **ne** odjavljuje ostale
+uređaje; za to pozvati `$sentinel->logout($user, null, true)`.
+
+### Čišćenje isteklih redova
+
+Istekli kodovi i stari promašaji više ne važe, ali ostaju u bazi dok se ne
+obrišu. Brisanje se pokreće povremeno (npr. dnevni cron), sa istim nazivima
+tabela i rokovima kao u konfiguraciji aplikacije:
+
+```php
+use CrveniZmaj\SentinelAuth\Activations\PdoActivationRepository;
+use CrveniZmaj\SentinelAuth\Persistences\PdoPersistenceRepository;
+use CrveniZmaj\SentinelAuth\Reminders\PdoReminderRepository;
+use CrveniZmaj\SentinelAuth\Throttling\PdoThrottleRepositoryLog;
+
+(new PdoPersistenceRepository($pdo, ['table' => 'persistences']))->removeExpired();
+(new PdoActivationRepository($pdo, ['table' => 'activations']))->removeExpired();
+(new PdoReminderRepository($pdo, ['table' => 'reminders']))->removeExpired();
+(new PdoThrottleRepositoryLog($pdo, ['table' => 'throttle']))->removeExpired();   // samo strategija 'log'
+```
+
+### Događaji i proširenja
+
+Kroz `dispatcher` se okidaju događaji; slušalac prima niz (payload):
+
+| Događaj | Payload |
+|---|---|
+| `sentinel.login`, `sentinel.logout` | `[UserInterface]` |
+| `sentinel.registered`, `sentinel.user.updated` | `[UserInterface]` |
+| `sentinel.activated`, `sentinel.password.reset` | `[UserInterface]` |
+| `sentinel.activation.created`, `sentinel.reminder.created` | `[UserInterface, string $code]` |
+| `sentinel.role.assigned`, `sentinel.role.removed` | `[int $userId, int $roleId]` |
+
+```php
+$dispatcher = new CrveniZmaj\SentinelAuth\Events\SimpleDispatcher();
+$dispatcher->listen('sentinel.login', function (array $payload): void {
+    [$user] = $payload;
+});
+// ... 'dispatcher' => $dispatcher u konfiguraciji
+```
+
+Zamjenjivi dijelovi, kroz konfiguraciju: `hasher` (`HasherInterface`),
+`dispatcher` (`DispatcherInterface`) i `session` (`SessionInterface`).
+Repozitoriji imaju interfejse (`UserRepositoryInterface`,
+`RoleRepositoryInterface`, `PersistenceRepositoryInterface`,
+`ActivationRepositoryInterface`, `ReminderRepositoryInterface`,
+`ThrottleRepositoryInterface`), ali ih `SentinelBootstrapper` ne prima kroz
+konfiguraciju; vlastita implementacija se prosljeđuje konstruktoru klase
+`Sentinel`. Isto važi za vlastite checkpointe (`CheckpointInterface`).
+
 ## Tabele
 
 Nazivi tabela se zadaju kroz konfiguraciju; nazivi kolona su fiksni. Tabela
@@ -141,9 +221,46 @@ Nazivi tabela se zadaju kroz konfiguraciju; nazivi kolona su fiksni. Tabela
 | `activations` | `user_id`, `code`, `completed`, `completed_at`, `created_at`, `updated_at` |
 | `reminders` | `user_id`, `code`, `completed`, `completed_at`, `created_at`, `updated_at` |
 | `throttle` (strategija `log`) | `type`, `user_id` (NULL), `ip`, `created_at` |
+| `throttle` (strategija `stateful`) | `id`, `type`, `user_id`, `ip`, `attempts`, `suspended`, `banned`, `last_attempt_at`, `suspended_at`, `created_at`, `updated_at` |
 
-Strategija `stateful` radi nad postojećom tabelom `throttle` šeme `nnadmin`;
-njene kolone su opisane u `PdoThrottleRepositoryStateful`.
+### Nova baza
+
+[`database/schema.sql`](database/schema.sql) pravi sve tabele za novu
+instalaciju (MySQL 8.0+ ili MariaDB 10.5+). Tabela `throttle` ima kolone za
+obje strategije, pa se strategija bira samo u konfiguraciji. Za
+`'has_email_ci' => true` u datoteci je opisana dodatna kolona `email_ci`.
+
+```bash
+mysql -u korisnik -p baza < vendor/crveni-zmaj/sentinel-auth/database/schema.sql
+```
+
+### Nadogradnja baze sa Cartalyst Sentinela 2
+
+[`database/upgrade-from-cartalyst.sql`](database/upgrade-from-cartalyst.sql)
+dovodi postojeće Cartalyst Sentinel 2 tabele na šemu koju paket koristi.
+Skripta samo dodaje kolone (sa podrazumijevanim vrijednostima) i indekse, pa
+aplikacije koje i dalje koriste Cartalyst Sentinel nad istom bazom rade bez
+izmjena. Pokreće se jednom, nakon backupa:
+
+```bash
+mysql -u korisnik -p baza < vendor/crveni-zmaj/sentinel-auth/database/upgrade-from-cartalyst.sql
+```
+
+Nakon nadogradnje rade obje throttle strategije; konfiguracija je
+`'has_email_ci' => false` i `'throttle_strategy' => 'stateful'` (ili `'log'`).
+Dok Cartalyst aplikacije rade nad istom bazom, važi sljedeće:
+
+- Lozinke su zajedničke. Paket pri prijavi prepisuje bcrypt hash u Argon2id,
+  a Cartalyst ga i dalje provjerava.
+- Prijave, reset i aktivacioni linkovi nisu zajednički (različit format
+  kodova), pa se korisnik u aplikaciju na paketu prijavljuje ponovo. Završene
+  aktivacije važe i za paket.
+- Throttle se ne broji zajedno: Cartalyst upisuje red po pokušaju, a paket
+  vodi vlastite redove.
+
+Na kraju skripte su, kao komentari, opcioni koraci za vrijeme kada nijedna
+aplikacija više ne koristi Cartalyst Sentinel: strani ključevi i brisanje
+starih redova.
 
 ## Pravila blokade
 
@@ -154,7 +271,7 @@ red u tabelu `throttle`. Pokušaji se broje u prozoru od `window_minutes`
 | Nivo | Šta se broji | Podrazumijevani pragovi |
 |---|---|---|
 | korisnik | pogrešne lozinke za tog korisnika | 5 → 60 s, 10 → 15 min |
-| IP adresa | svi neuspješni pokušaji sa adrese | 20 → 5 min, 40 → 1 h, 100 → blokada 24 h |
+| IP adresa | svi neuspješni pokušaji sa adrese | 20 → 5 min, 30 → blokada 24 h |
 | globalno | svi neuspješni pokušaji | 500 → 60 s, 1000 → 5 min |
 
 - Kada korisnik dosegne svoj prag, čeka samo on; ostali sa iste adrese se
@@ -163,6 +280,20 @@ red u tabelu `throttle`. Pokušaji se broje u prozoru od `window_minutes`
 - Blokiran korisnik dobija poruku o blokadi i kada unese pogrešnu lozinku, a
   pokušaji tokom blokade se ne upisuju.
 - Uspješna prijava briše ranije neuspješne pokušaje tog korisnika.
+- Kada broj pokušaja u prozoru dosegne ban prag, upisuje se red tipa `ban` i
+  nivo je blokiran `ban_retry_after_seconds` od tog trenutka, i kada je to
+  duže od prozora.
+
+Strategija `stateful` vodi jedan red sa brojačem po nivou, sa istim
+podrazumijevanim pragovima osim IP nivoa (5 → 60 s, 10 → 5 min,
+20 → 1 h, 50 → trajni ban). Razlike u odnosu na `log`:
+
+- Uspješna prijava resetuje samo brojač tog korisnika.
+- IP i globalni brojač kreću od nule kada od kraja čekanja prođe
+  `window_minutes` bez novog promašaja.
+- Ban ne ističe: korisnik dobija poruku da se obrati administratoru, koji
+  skida ban u tabeli (`banned = 0, attempts = 0`; bez resetovanja brojača
+  već sljedeći promašaj ponovo dovodi do bana).
 
 Pragovi se mijenjaju kroz ključ `throttle`, u obliku
 `[broj pokušaja => čekanje u sekundama]`:
@@ -171,14 +302,94 @@ Pragovi se mijenjaju kroz ključ `throttle`, u obliku
 'throttle' => [
     'window_minutes'          => 60,
     'user_thresholds'         => [5 => 60, 10 => 900],
-    'ip_thresholds'           => [20 => 300, 40 => 3600],
+    'ip_thresholds'           => [20 => 300],
     'global_thresholds'       => [500 => 60, 1000 => 300],
-    'ip_ban_threshold'        => 100,   // 0 isključuje
+    'ip_ban_threshold'        => 30,    // 0 isključuje
     'user_ban_threshold'      => 0,
     'global_ban_threshold'    => 0,
     'ban_retry_after_seconds' => 86400,
 ],
 ```
+
+## Izmjene u verziji 1.2.0
+
+### Nadogradnja projekta sa 1.1 na 1.2
+
+1. U `composer.json` staviti `"crveni-zmaj/sentinel-auth": "^1.2"` i pokrenuti
+   `composer update crveni-zmaj/sentinel-auth`.
+2. Šema baze se ne mijenja. Strategija `log` upisuje i redove tipa `ban` u
+   postojeću tabelu `throttle`.
+3. Vlastite implementacije interfejsa moraju dodati nove metode:
+   `SessionInterface::regenerate()` i
+   `PersistenceRepositoryInterface::removeExpired()`.
+4. Slušaoci događaja `sentinel.activated` i `sentinel.password.reset` sada
+   dobijaju `[UserInterface]` umjesto `[userId]`.
+5. Iz konfiguracije se može izbaciti `'throttle'` u `checkpoints`: ta provjera
+   se radi u `authenticate()`. Ko želi provjeru aktivacije, navodi
+   `'checkpoints' => ['activation']` (to je i podrazumijevano).
+6. Za poruku o blokadi koristiti `$e->getMessage()` iz `ThrottlingException`
+   ("... za 5 min", "... za 24 h"); `retryAfterSeconds` može biti i 86400.
+7. Dodati povremeno čišćenje, vidi "Čišćenje isteklih redova".
+
+Šta korisnici primijete odmah nakon nadogradnje:
+
+- Prijave starije od 30 dana prestaju da važe (persistence kodovi sada ističu).
+- Reset i aktivacioni linkovi poslani prije nadogradnje ne rade; treba
+  zatražiti novi.
+- Adresa sa koje stigne 30 neuspješnih prijava u sat vremena blokirana je 24 h.
+
+### Ispravke
+
+- Throttling (`stateful`): blokada je ranije izostajala, jer se `suspended_at`
+  nije upisivao. Čekanje se sada računa od posljednjeg pokušaja, a vremena
+  računa baza.
+- Throttling (`stateful`): uspješna prijava resetuje samo brojač tog
+  korisnika; ranije je resetovala i IP i globalni brojač. Oni kreću od nule
+  nakon `window_minutes` mirovanja (nova opcija, podrazumijevano 60).
+- Throttling (`log`): ban traje `ban_retry_after_seconds` i kada je to duže
+  od prozora (novi tip reda `ban` u tabeli `throttle`).
+- Throttling (`log`): podrazumijevani IP pragovi su 20 → 5 min i ban na 30
+  (ranije 40 → 1 h i ban na 100, koji u prozoru od 60 min nisu bili dostižni).
+- Persistence kodovi važe `persistences.expires_minutes` od izdavanja
+  (podrazumijevano 30 dana); ranije nisu isticali.
+- Rokovi aktivacionih, reset i persistence kodova i `last_login` računaju se
+  satom baze. Ranije se koristio PHP sat, pa je kod važio predugo ili
+  prekratko kada PHP i baza imaju različitu vremensku zonu.
+- `resetPassword()` troši kod tek nakon promjene lozinke; odbijena lozinka
+  ostavlja kod važećim.
+- Prijava sa nepostojećim emailom traje približno kao i sa pogrešnom
+  lozinkom, da vrijeme odgovora ne otkriva da li nalog postoji.
+- `SessionGuard` mijenja ID sesije pri prijavi i pri prijavi iz kolačića, i
+  za `MemcachedSession`. `MemcachedSession` produžava i rok kolačića, ne samo
+  TTL u Memcachedu.
+
+### Novo
+
+- `database/schema.sql` (nova instalacija) i
+  `database/upgrade-from-cartalyst.sql` (nadogradnja Cartalyst Sentinel 2 baze).
+- `UserExistsException` (podklasa `\InvalidArgumentException`) za zauzet email
+  u `register()` / `update()`, umjesto sirovog `PDOException`.
+- `removeExpired()` u `PersistenceRepositoryInterface` i
+  `PdoThrottleRepositoryLog`.
+- Opcije `persistences.expires_minutes` i `throttle.window_minutes` (i za
+  strategiju `stateful`).
+- `SessionInterface::regenerate()`.
+- `Sentinel` prima opcioni `HasherInterface` kao posljednji argument
+  konstruktora; `SentinelBootstrapper` ga prosljeđuje sam.
+
+### Promjene ponašanja
+
+- Novi reset kod poništava ranije neiskorištene kodove istog korisnika.
+- Reset i aktivacioni kodovi se u bazi čuvaju kao SHA-256.
+- Događaji `sentinel.activated` (iz `activate()`) i `sentinel.password.reset`
+  nose `[UserInterface]` umjesto `[userId]`, kao i ostali događaji.
+- Podrazumijevani `checkpoints` su `['activation']` (ranije
+  `['activation', 'throttle']`).
+- Strategija `stateful`: ban ne ističe, a poruka upućuje korisnika na
+  administratora.
+- `PdoRoleRepository` kešira role korisnika po instanci, pa `can()` i
+  `inRole()` ne idu u bazu pri svakoj provjeri; izmjene kroz repozitorij
+  prazne keš.
 
 ## Izmjene u verziji 1.1.0
 

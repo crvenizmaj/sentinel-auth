@@ -40,9 +40,10 @@ use CrveniZmaj\SentinelAuth\Users\PdoUserRepository;
  *     'has_email_ci'     => true,        // auth_public: true, nnadmin: false
  *     'throttle_strategy' => 'log',       // 'log' (auth_public) | 'stateful' (nnadmin)
  *     'throttle'         => [...],        // vidi PdoThrottleRepositoryLog/Stateful config
+ *     'persistences'     => ['expires_minutes' => 43200], // 30 dana, ne kraće od remember_days
  *     'activations'      => ['expires_minutes' => 1440],
  *     'reminders'        => ['expires_minutes' => 60],
- *     'checkpoints'      => ['activation', 'throttle'], // redoslijed izvršavanja
+ *     'checkpoints'      => ['activation'], // redoslijed izvršavanja; 'throttle' je suvišan
  *     'dispatcher'       => $myDispatcher, // opciono, default SimpleDispatcher
  *     'hasher'           => $myHasher,     // opciono, default NativeHasher (Argon2id)
  * ]);
@@ -94,10 +95,14 @@ final class SentinelBootstrapper
             throw new \InvalidArgumentException("'hasher' mora implementirati HasherInterface.");
         }
 
+        /** @var array{expires_minutes?: int} $persistenceConf */
+        $persistenceConf = $config['persistences'] ?? [];
+
         $users = new PdoUserRepository($pdo, $hasher, $dispatcher, [
-            'users_table'        => $tables['users'] ?? 'users',
-            'persistences_table' => $tables['persistences'] ?? 'persistences',
-            'has_email_ci'       => (bool) ($config['has_email_ci'] ?? false),
+            'users_table'                 => $tables['users'] ?? 'users',
+            'persistences_table'          => $tables['persistences'] ?? 'persistences',
+            'has_email_ci'                => (bool) ($config['has_email_ci'] ?? false),
+            'persistence_expires_minutes' => $persistenceConf['expires_minutes'] ?? 43200,
         ]);
 
         $roles = new PdoRoleRepository($pdo, $dispatcher, [
@@ -105,9 +110,10 @@ final class SentinelBootstrapper
             'role_users_table' => $tables['role_users'] ?? 'role_users',
         ]);
 
-        $persistences = new PdoPersistenceRepository($pdo, [
-            'table' => $tables['persistences'] ?? 'persistences',
-        ]);
+        $persistences = new PdoPersistenceRepository($pdo, array_merge(
+            ['table' => $tables['persistences'] ?? 'persistences'],
+            $persistenceConf,
+        ));
 
         $activations = new PdoActivationRepository($pdo, array_merge(
             ['table' => $tables['activations'] ?? 'activations'],
@@ -122,7 +128,8 @@ final class SentinelBootstrapper
         $throttle = self::createThrottleRepository($pdo, $tables, $config);
 
         $checkpoints = self::createCheckpoints(
-            $config['checkpoints'] ?? ['activation', 'throttle'],
+            // 'throttle' nije u podrazumijevanim: authenticate() istu provjeru radi prije lozinke.
+            $config['checkpoints'] ?? ['activation'],
             $activations,
             $throttle,
         );
@@ -136,6 +143,7 @@ final class SentinelBootstrapper
             $throttle,
             $dispatcher,
             $checkpoints,
+            $hasher,
         );
     }
 

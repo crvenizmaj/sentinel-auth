@@ -8,7 +8,7 @@ interface PersistenceRepositoryInterface
 {
     /**
      * Vraća user_id povezan sa datim persistence kodom, ili null ako kod
-     * ne postoji / je nevažeći.
+     * ne postoji / je nevažeći / je istekao.
      */
     public function check(string $code): ?int;
 
@@ -28,4 +28,9 @@ interface PersistenceRepositoryInterface
      * promjena lozinke, sumnja na kompromitaciju naloga).
      */
     public function flush(int $userId): void;
+
+    /**
+     * Briše istekle persistence zapise (npr. iz cron-a) i vraća njihov broj.
+     */
+    public function removeExpired(): int;
 }

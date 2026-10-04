@@ -15,6 +15,34 @@ namespace CrveniZmaj\SentinelAuth\Throttling;
  */
 trait ThresholdResolver
 {
+    /** Maksimalna dužina IP stringa koju prihvatamo (IPv6 max je 45 karaktera). */
+    private const MAX_IP_LENGTH = 45;
+
+    private function isValidIp(string $ip): bool
+    {
+        if ($ip === '' || strlen($ip) > self::MAX_IP_LENGTH) {
+            return false;
+        }
+
+        return filter_var($ip, FILTER_VALIDATE_IP) !== false;
+    }
+
+    /**
+     * @param array<int,int> $thresholds
+     *
+     * @return array<int,int>
+     */
+    private function validateThresholds(array $thresholds): array
+    {
+        foreach ($thresholds as $key => $value) {
+            if (! is_int($key) || $key < 0 || ! is_int($value) || $value < 0) {
+                throw new \InvalidArgumentException('Threshold konfiguracija mora biti array<non-negative-int, non-negative-int>.');
+            }
+        }
+
+        return $thresholds;
+    }
+
     /**
      * @param array<int,int> $thresholds
      */

@@ -25,6 +25,13 @@ final class SessionGuardTest extends DatabaseTestCase
             /** @var array<string,string> */
             public array $data = [];
 
+            public int $regenerations = 0;
+
+            public function regenerate(): void
+            {
+                $this->regenerations++;
+            }
+
             public function get(string $key): ?string
             {
                 return $this->data[$key] ?? null;
@@ -60,9 +67,11 @@ final class SessionGuardTest extends DatabaseTestCase
 
         self::assertSame($user->getUserId(), $loggedIn->getUserId());
         self::assertNotNull($this->session->get('persistence_code'));
+        self::assertSame(1, $this->session->regenerations, 'prijava mijenja ID sesije');
 
         // Novi guard nad istom sesijom predstavlja sljedeći HTTP zahtjev.
         self::assertSame($user->getUserId(), $this->guard()->check()?->getUserId());
+        self::assertSame(1, $this->session->regenerations, 'obična provjera ne mijenja ID');
     }
 
     public function testOdjavaBriseKodIzSesijeIBaze(): void
@@ -90,9 +99,11 @@ final class SessionGuardTest extends DatabaseTestCase
         // Sesija je istekla, ali pregledač i dalje šalje kolačić.
         $this->session->forget('persistence_code');
         $_COOKIE[self::COOKIE] = $code;
+        $this->session->regenerations = 0;
 
         self::assertSame($user->getUserId(), $this->guard()->check()?->getUserId());
         self::assertSame($code, $this->session->get('persistence_code'));
+        self::assertSame(1, $this->session->regenerations, 'prijava iz kolačića mijenja ID sesije');
     }
 
     public function testOpozvanKodSeOdbijaIBriseIzSesije(): void

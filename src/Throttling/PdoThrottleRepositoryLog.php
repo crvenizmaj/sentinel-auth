@@ -26,10 +26,11 @@ use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
  * Prednost nad stateful pristupom: nema race condition-a na UPDATE istog reda
  * pod konkurentnim pokušajima, i prirodno je auditable.
  *
- * Napomena o "banu": log-based pristup nema trajno "banned" stanje. Ako broj
- * pokušaja u prozoru pređe $banThreshold, vraćamo veoma dug retryAfter kao
- * privremenu mjeru - za STVARNI trajni ban (npr. zloupotreba naloga), to treba
- * rješavati na nivou aplikacije (npr. status kolona na `users` tabeli), ne ovdje.
+ * Napomena o "banu": log-based pristup nema trajno "banned" stanje. Kada broj
+ * pokušaja u prozoru dosegne $banThreshold, upisuje se red tipa 'ban' i nivo
+ * je blokiran $banRetryAfterSeconds od tog upisa - privremena mjera. STVARNI
+ * trajni ban (npr. zloupotreba naloga) treba rješavati na nivou aplikacije
+ * (npr. status kolona na `users` tabeli), ne ovdje.
  */
 final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
 {
@@ -54,9 +55,6 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
 
     /** Retry-after (sekunde) vraćen kad je dosegnut "ban" prag. */
     private readonly int $banRetryAfterSeconds;
-
-    /** Maksimalna dužina IP stringa koju prihvatamo (IPv6 max je 45 karaktera). */
-    private const MAX_IP_LENGTH = 45;
 
     /**
      * @param array{
@@ -89,9 +87,11 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
             500  => 60,
             1000 => 300,
         ]);
+        // Nakon 20. promašaja adresa čeka 5 min po pokušaju, pa u prozoru od
+        // 60 min stiže do ~30 promašaja - tu je ban. Viši nivo sa čekanjem od
+        // sat vremena ne bi djelovao: za to vrijeme promašaji ispadnu iz prozora.
         $this->ipThresholds = $this->validateThresholds($config['ip_thresholds'] ?? [
             20 => 300,
-            40 => 3600,
         ]);
         $this->userThresholds = $this->validateThresholds($config['user_thresholds'] ?? [
             5  => 60,
@@ -99,7 +99,7 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
         ]);
 
         $this->globalBanThreshold   = max(0, $config['global_ban_threshold'] ?? 0);
-        $this->ipBanThreshold       = max(0, $config['ip_ban_threshold'] ?? 100);
+        $this->ipBanThreshold       = max(0, $config['ip_ban_threshold'] ?? 30);
         $this->userBanThreshold     = max(0, $config['user_ban_threshold'] ?? 0);
         $this->banRetryAfterSeconds = max(1, $config['ban_retry_after_seconds'] ?? 86400); // 24h default
     }
@@ -110,14 +110,16 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
             return ThrottleStatus::blocked(60, 'Nevažeći zahtjev.');
         }
 
-        foreach ($this->scopes($userId, $ip) as [$userScope, $ipScope, $thresholds, $banThreshold]) {
-            [$count, $sinceLast] = $this->attempts($userScope, $ipScope);
+        foreach ($this->scopes($userId, $ip) as [$userScope, $ipScope, $thresholds]) {
+            $sinceBan = $this->secondsSinceBan($userScope, $ipScope);
 
-            if ($this->isBanThreshold($thresholds, $count, $banThreshold)) {
-                $retryAfter = max(1, $this->banRetryAfterSeconds - $sinceLast);
+            if ($sinceBan !== null) {
+                $retryAfter = max(1, $this->banRetryAfterSeconds - $sinceBan);
 
                 return ThrottleStatus::blocked($retryAfter, $this->blockedMessage($retryAfter));
             }
+
+            [$count, $sinceLast] = $this->attempts($userScope, $ipScope);
 
             // Čekanje teče od posljednjeg neuspješnog pokušaja.
             $retryAfter = $this->resolveDelaySeconds($thresholds, $count) - $sinceLast;
@@ -162,6 +164,90 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
 
         $stmt->bindValue(':ip', $ip, \PDO::PARAM_STR);
         $stmt->execute();
+
+        $this->recordBans($userId, $ip);
+    }
+
+    /**
+     * Briše promašaje koji su ispali iz prozora i istekle ban redove (npr. iz
+     * cron-a) i vraća broj obrisanih redova. Na blokade ne utiče - briše samo
+     * redove koje check() ionako više ne gleda.
+     */
+    public function removeExpired(): int
+    {
+        $stmt = $this->pdo->prepare(
+            "DELETE FROM {$this->table}
+             WHERE (type = 'login_failed' AND created_at < NOW(6) - INTERVAL {$this->windowMinutes} MINUTE)
+                OR (type = 'ban' AND created_at < NOW(6) - INTERVAL {$this->banRetryAfterSeconds} SECOND)"
+        );
+        $stmt->execute();
+
+        return $stmt->rowCount();
+    }
+
+    /**
+     * Kada broj promašaja u prozoru dosegne ban prag, upisuje red tipa 'ban'
+     * za taj nivo. Blokada traje ban_retry_after_seconds od tog upisa, i kada
+     * je to duže od prozora u kojem se broje promašaji.
+     */
+    private function recordBans(?int $userId, string $ip): void
+    {
+        foreach ($this->scopes($userId, $ip) as [$userScope, $ipScope, $thresholds, $banThreshold]) {
+            if ($banThreshold <= 0) {
+                continue;
+            }
+
+            [$count] = $this->attempts($userScope, $ipScope);
+
+            if (! $this->isBanThreshold($thresholds, $count, $banThreshold)
+                || $this->secondsSinceBan($userScope, $ipScope) !== null
+            ) {
+                continue;
+            }
+
+            $stmt = $this->pdo->prepare(
+                "INSERT INTO {$this->table} (type, user_id, ip, created_at)
+                 VALUES ('ban', :user_id, :ip, NOW(6))"
+            );
+            $stmt->bindValue(':user_id', $userScope, $userScope === null ? \PDO::PARAM_NULL : \PDO::PARAM_INT);
+            $stmt->bindValue(':ip', $ipScope, $ipScope === null ? \PDO::PARAM_NULL : \PDO::PARAM_STR);
+            $stmt->execute();
+        }
+    }
+
+    /**
+     * Sekunde od upisa ban reda za tačno ovaj nivo (korisnik, adresa ili
+     * globalno), ili null ako ban nije aktivan.
+     */
+    private function secondsSinceBan(?int $userId, ?string $ip): ?int
+    {
+        $conditions = [
+            "type = 'ban'",
+            "created_at >= NOW(6) - INTERVAL {$this->banRetryAfterSeconds} SECOND",
+            $userId === null ? 'user_id IS NULL' : 'user_id = :user_id',
+            $ip === null ? 'ip IS NULL' : 'ip = :ip',
+        ];
+
+        $where = implode(' AND ', $conditions);
+
+        $stmt = $this->pdo->prepare(
+            "SELECT TIMESTAMPDIFF(SECOND, MAX(created_at), NOW(6)) FROM {$this->table} WHERE {$where}"
+        );
+
+        if ($userId !== null) {
+            $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
+        }
+
+        if ($ip !== null) {
+            $stmt->bindValue(':ip', $ip, \PDO::PARAM_STR);
+        }
+
+        $stmt->execute();
+
+        $since = $stmt->fetchColumn();
+
+        // MAX() nad praznim skupom vraća NULL - ban nije aktivan.
+        return $since === null || $since === false ? null : max(0, (int) $since);
     }
 
     /**
@@ -228,30 +314,5 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
 
         // since_last je NULL kada u prozoru nema pokušaja.
         return [(int) $row['attempts'], max(0, (int) ($row['since_last'] ?? 0))];
-    }
-
-    private function isValidIp(string $ip): bool
-    {
-        if ($ip === '' || strlen($ip) > self::MAX_IP_LENGTH) {
-            return false;
-        }
-
-        return filter_var($ip, FILTER_VALIDATE_IP) !== false;
-    }
-
-    /**
-     * @param array<int,int> $thresholds
-     *
-     * @return array<int,int>
-     */
-    private function validateThresholds(array $thresholds): array
-    {
-        foreach ($thresholds as $key => $value) {
-            if (! is_int($key) || $key < 0 || ! is_int($value) || $value < 0) {
-                throw new \InvalidArgumentException('Threshold konfiguracija mora biti array<non-negative-int, non-negative-int>.');
-            }
-        }
-
-        return $thresholds;
     }
 }
