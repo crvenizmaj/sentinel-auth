@@ -311,6 +311,17 @@ Pragovi se mijenjaju kroz ključ `throttle`, u obliku
 ],
 ```
 
+## Licenca
+
+BSD-3-Clause (fajl `LICENSE`). Paket je izveden iz `cartalyst/sentinel`
+(Copyright (c) 2011-2022, Cartalyst LLC, isto BSD-3-Clause), pa obje napomene
+o autorskim pravima moraju ostati uz svaku kopiju paketa.
+
+## Izmjene u verziji 1.2.1
+
+- `LICENSE`: dodata napomena o autorskim pravima Cartalyst LLC, koju traži
+  licenca originalnog paketa. Kod se nije mijenjao.
+
 ## Izmjene u verziji 1.2.0
 
 ### Nadogradnja projekta sa 1.1 na 1.2

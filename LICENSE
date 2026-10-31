@@ -1,6 +1,12 @@
 BSD 3-Clause License
 
 Copyright (c) 2026, crveni-zmaj
+Copyright (c) 2011-2022, Cartalyst LLC
+All rights reserved.
+
+This package is derived from cartalyst/sentinel
+(https://github.com/cartalyst/sentinel), released by Cartalyst LLC under the
+BSD 3-Clause License. Both copyright notices apply to this package.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are met:
