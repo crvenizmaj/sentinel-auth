@@ -1,7 +1,29 @@
 {
-    "name": "crveni-zmaj/sentinel-auth",
+    "name": "crvenizmaj/sentinel-auth",
     "description": "Framework-agnostic auth (fork/refactor cartalyst/sentinel) - PDO, bez Illuminate zavisnosti",
+    "type": "library",
+    "keywords": [
+        "auth",
+        "authentication",
+        "authorization",
+        "sentinel",
+        "pdo",
+        "permissions",
+        "throttling"
+    ],
+    "homepage": "https://github.com/crvenizmaj/sentinel-auth",
     "license": "BSD-3-Clause",
+    "authors": [
+        {
+            "name": "crvenizmaj",
+            "homepage": "https://github.com/crvenizmaj"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/crvenizmaj/sentinel-auth/issues",
+        "source": "https://github.com/crvenizmaj/sentinel-auth",
+        "security": "https://github.com/crvenizmaj/sentinel-auth/security/policy"
+    },
     "require": {
         "php": "^8.4 || ^8.5",
         "ext-pdo": "*"

@@ -10,6 +10,12 @@ Autentifikacija i autorizacija nezavisna od frameworka: fork/refaktor biblioteke
 
 Zahtjevi: PHP `^8.4 || ^8.5`, `ext-pdo`, MySQL/MariaDB.
 
+> **English:** framework-agnostic authentication and authorization for PHP 8.4+,
+> a PDO-only fork of `cartalyst/sentinel` without Illuminate dependencies:
+> login with persistence codes, activation, password reset, roles and
+> wildcard permissions, and per-user/IP/global login throttling. The
+> documentation and code comments are in Serbian/Bosnian.
+
 ## Instalacija
 
 Paket nije na Packagistu, pa se repozitorij navodi u `composer.json` projekta:
@@ -17,19 +23,19 @@ Paket nije na Packagistu, pa se repozitorij navodi u `composer.json` projekta:
 ```json
 {
     "repositories": [
-        { "type": "vcs", "url": "https://github.com/crveni-zmaj/sentinel-auth" }
+        { "type": "vcs", "url": "https://github.com/crvenizmaj/sentinel-auth" }
     ],
     "require": {
-        "crveni-zmaj/sentinel-auth": "^1.2"
+        "crvenizmaj/sentinel-auth": "^1.2.2"
     }
 }
 ```
 
 ```bash
-composer update crveni-zmaj/sentinel-auth
+composer update crvenizmaj/sentinel-auth
 ```
 
-Repozitorij je privatan, pa Composeru treba pristup GitHubu (SSH ključ ili token).
+Bez stavke `repositories` Composer ne nalazi paket, jer nije objavljen na Packagistu.
 
 ## Upotreba
 
@@ -231,7 +237,7 @@ obje strategije, pa se strategija bira samo u konfiguraciji. Za
 `'has_email_ci' => true` u datoteci je opisana dodatna kolona `email_ci`.
 
 ```bash
-mysql -u korisnik -p baza < vendor/crveni-zmaj/sentinel-auth/database/schema.sql
+mysql -u korisnik -p baza < vendor/crvenizmaj/sentinel-auth/database/schema.sql
 ```
 
 ### Nadogradnja baze sa Cartalyst Sentinela 2
@@ -243,7 +249,7 @@ aplikacije koje i dalje koriste Cartalyst Sentinel nad istom bazom rade bez
 izmjena. Pokreće se jednom, nakon backupa:
 
 ```bash
-mysql -u korisnik -p baza < vendor/crveni-zmaj/sentinel-auth/database/upgrade-from-cartalyst.sql
+mysql -u korisnik -p baza < vendor/crvenizmaj/sentinel-auth/database/upgrade-from-cartalyst.sql
 ```
 
 Nakon nadogradnje rade obje throttle strategije; konfiguracija je
@@ -311,11 +317,52 @@ Pragovi se mijenjaju kroz ključ `throttle`, u obliku
 ],
 ```
 
+## Poznata ograničenja
+
+- Prijava sa nepostojećim emailom hashira unesenu lozinku, da vrijeme
+  odgovora ne otkrije da li nalog postoji. Lažni rad koristi podrazumijevani
+  algoritam (Argon2id); kada su lozinke u bazi još bcrypt hashovi (baza
+  preuzeta iz Cartalyst Sentinela), vremena se razlikuju dok se hashovi ne
+  obnove pri prijavi.
+- Throttle pokriva samo prijavu. Zahtjeve za registraciju i reset lozinke
+  aplikacija treba ograničiti sama.
+- Ban kod strategije `stateful` ne ističe; skida se direktno u bazi
+  (`banned = 0, attempts = 0`).
+
+## Sigurnost
+
+Ranjivosti se prijavljuju privatno, kako je opisano u [SECURITY.md](SECURITY.md),
+a ne kroz javni issue.
+
 ## Licenca
 
 BSD-3-Clause (fajl `LICENSE`). Paket je izveden iz `cartalyst/sentinel`
 (Copyright (c) 2011-2022, Cartalyst LLC, isto BSD-3-Clause), pa obje napomene
 o autorskim pravima moraju ostati uz svaku kopiju paketa.
+
+## Izmjene u verziji 1.2.2
+
+### Novo ime paketa
+
+Paket se od ove verzije zove `crvenizmaj/sentinel-auth` (ranije
+`crveni-zmaj/sentinel-auth`), a repozitorij je
+`https://github.com/crvenizmaj/sentinel-auth`. Namespace `CrveniZmaj\SentinelAuth`
+i kod se ne mijenjaju. Verzije do 1.2.1 ostaju dostupne pod starim imenom.
+
+Prelazak u projektu:
+
+1. U `composer.json` zamijeniti `"crveni-zmaj/sentinel-auth"` sa
+   `"crvenizmaj/sentinel-auth": "^1.2.2"`, a URL u `repositories` sa
+   `https://github.com/crvenizmaj/sentinel-auth`.
+2. Pokrenuti `composer update crvenizmaj/sentinel-auth`. Composer uklanja stari
+   paket i instalira novi; putanja u `vendor/` postaje `vendor/crvenizmaj/`.
+
+### Ostalo
+
+- Dokumentacija i metapodaci paketa za javni repozitorij: `SECURITY.md`,
+  odjeljci "Poznata ograničenja" i "Sigurnost", kratak opis na engleskom,
+  polja `authors`, `homepage`, `keywords` i `support` u `composer.json`.
+- Komentari u kodu više ne navode nazive konkretnih baza. Kod se nije mijenjao.
 
 ## Izmjene u verziji 1.2.1
 
@@ -326,8 +373,8 @@ o autorskim pravima moraju ostati uz svaku kopiju paketa.
 
 ### Nadogradnja projekta sa 1.1 na 1.2
 
-1. U `composer.json` staviti `"crveni-zmaj/sentinel-auth": "^1.2"` i pokrenuti
-   `composer update crveni-zmaj/sentinel-auth`.
+1. U `composer.json` staviti `"crvenizmaj/sentinel-auth": "^1.2.2"` i pokrenuti
+   `composer update crvenizmaj/sentinel-auth`.
 2. Šema baze se ne mijenja. Strategija `log` upisuje i redove tipa `ban` u
    postojeću tabelu `throttle`.
 3. Vlastite implementacije interfejsa moraju dodati nove metode:

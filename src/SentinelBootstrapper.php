@@ -37,8 +37,8 @@ use CrveniZmaj\SentinelAuth\Users\PdoUserRepository;
  *         'reminders'    => 'reminders',
  *         'throttle'     => 'throttle',
  *     ],
- *     'has_email_ci'     => true,        // auth_public: true, nnadmin: false
- *     'throttle_strategy' => 'log',       // 'log' (auth_public) | 'stateful' (nnadmin)
+ *     'has_email_ci'     => true,        // true samo kada users ima kolonu email_ci
+ *     'throttle_strategy' => 'log',       // 'log' (red po promašaju) | 'stateful' (brojači)
  *     'throttle'         => [...],        // vidi PdoThrottleRepositoryLog/Stateful config
  *     'persistences'     => ['expires_minutes' => 43200], // 30 dana, ne kraće od remember_days
  *     'activations'      => ['expires_minutes' => 1440],

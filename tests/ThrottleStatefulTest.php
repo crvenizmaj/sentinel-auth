@@ -10,8 +10,8 @@ use CrveniZmaj\SentinelAuth\Sentinel;
 use CrveniZmaj\SentinelAuth\Throttling\PdoThrottleRepositoryStateful;
 
 /**
- * Testna tabela je tabela `throttle` iz produkcijske baze nnadmin (dump od
- * 2026-10-03), sa stranim ključem user_id -> users ON DELETE SET NULL.
+ * Testna tabela je šema postojeće `throttle` tabele za koju je pisana stateful
+ * strategija, sa stranim ključem user_id -> users ON DELETE SET NULL.
  */
 final class ThrottleStatefulTest extends DatabaseTestCase
 {
@@ -165,7 +165,7 @@ final class ThrottleStatefulTest extends DatabaseTestCase
         self::assertTrue($throttle->check(7, self::OTHER_IP)->allowed, 'druga adresa nije pogođena');
     }
 
-    public function testPrijavaKrozSentinelSaKonfiguracijomZaNnadmin(): void
+    public function testPrijavaKrozSentinelSaStatefulKonfiguracijom(): void
     {
         $sentinel = $this->sentinel([
             'tables'            => array_merge(self::TABLES, ['throttle' => self::TABLE]),

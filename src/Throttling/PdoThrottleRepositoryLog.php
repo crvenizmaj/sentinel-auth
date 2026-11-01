@@ -7,7 +7,7 @@ namespace CrveniZmaj\SentinelAuth\Throttling;
 use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
 
 /**
- * Throttle implementacija za `auth_public.throttle` šemu (Auth Service, novo).
+ * Throttle implementacija koja vodi log promašaja (podrazumijevana strategija).
  *
  * Log neuspješnih pokušaja: svaki NEUSPJEŠAN pokušaj upisuje jedan red
  * (type='login_failed', user_id, ip, created_at). Uspješan pokušaj ne upisuje

@@ -1,5 +1,5 @@
 -- =====================================================================
--- crveni-zmaj/sentinel-auth - šema za novu instalaciju
+-- crvenizmaj/sentinel-auth - šema za novu instalaciju
 -- =====================================================================
 --
 -- MySQL 8.0+ (ili MariaDB 10.5+). Pokreće se jednom, nad praznom bazom.

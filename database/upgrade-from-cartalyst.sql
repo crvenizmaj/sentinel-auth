@@ -1,5 +1,5 @@
 -- =====================================================================
--- crveni-zmaj/sentinel-auth - nadogradnja sa Cartalyst Sentinel 2 šeme
+-- crvenizmaj/sentinel-auth - nadogradnja sa Cartalyst Sentinel 2 šeme
 -- =====================================================================
 --
 -- Polazište: tabele koje pravi Cartalyst Sentinel 2 migracija

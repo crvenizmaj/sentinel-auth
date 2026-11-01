@@ -13,7 +13,7 @@ use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
 /**
  * PDO implementacija nad `users` tabelom.
  *
- * Schema razlike između CMS (`nnadmin`) i Auth Service (`auth_public`) baza
+ * Razlike između šema različitih baza
  * (npr. `email_ci`, `display_name`) se rješavaju kroz $config flagove -
  * ova klasa ne pretpostavlja "lowest common denominator" šemu, već
  * se ponaša drugačije zavisno od onoga što konkretna baza ima.
@@ -31,7 +31,7 @@ final class PdoUserRepository implements UserRepositoryInterface
     private readonly string $usersTable;
     private readonly string $persistencesTable;
 
-    /** Da li `users` tabela ima generisanu `email_ci` kolonu (auth_public ima, nnadmin nema). */
+    /** Da li `users` tabela ima generisanu `email_ci` kolonu. */
     private readonly bool $hasEmailCi;
 
     /** Koliko minuta od izdavanja je persistence kod važeći (isto kao u PdoPersistenceRepository). */

@@ -7,7 +7,8 @@ namespace CrveniZmaj\SentinelAuth\Throttling;
 use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
 
 /**
- * Throttle implementacija za postojeću `nnadmin.throttle` šemu (CMS, produkcija).
+ * Throttle implementacija sa brojačima, za postojeću `throttle` tabelu sa
+ * kolonama attempts/suspended/banned (šema starijih CMS instalacija).
  *
  * Jedan red po (type, identifier) gdje je type in {'global','ip','user'}.
  * Za 'global' su user_id i ip oba NULL (jedan singleton red).
