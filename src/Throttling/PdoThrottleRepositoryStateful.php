@@ -28,6 +28,9 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
 
     private readonly string $table;
 
+    /** Dužina IPv6 prefiksa po kojem se broji IP nivo (128 = svaka adresa posebno). */
+    private readonly int $ipv6Prefix;
+
     /** @var array<int,int> */
     private readonly array $globalThresholds;
     /** @var array<int,int> */
@@ -46,6 +49,7 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
      * @param array{
      *     table?: string,
      *     window_minutes?: int,
+     *     ipv6_prefix?: int,
      *     global_thresholds?: array<int,int>,
      *     ip_thresholds?: array<int,int>,
      *     user_thresholds?: array<int,int>,
@@ -58,7 +62,8 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
         private readonly \PDO $pdo,
         array $config = [],
     ) {
-        $this->table = $this->validateIdentifier($config['table'] ?? 'throttle', 'throttle table');
+        $this->table      = $this->validateIdentifier($config['table'] ?? 'throttle', 'throttle table');
+        $this->ipv6Prefix = $this->validateIpv6Prefix($config['ipv6_prefix'] ?? 64);
 
         $windowMinutes = $config['window_minutes'] ?? 60;
 
@@ -94,6 +99,8 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
             // nešto neočekivano kroz throttle logiku.
             return ThrottleStatus::blocked(60, 'Nevažeći zahtjev.');
         }
+
+        $ip = $this->ipKey($ip);
 
         foreach ($this->scopes($userId, $ip) as [$type, $userScope, $ipScope, $thresholds, $banThreshold]) {
             $row = $this->findRow($type, $userScope, $ipScope);
@@ -135,21 +142,50 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
             return;
         }
 
-        foreach ($this->scopes($userId, $ip) as [$type, $userScope, $ipScope, $thresholds, $banThreshold]) {
-            $row = $this->findRow($type, $userScope, $ipScope);
+        if ($successful) {
+            // Uspjeh poništava samo promašaje tog korisnika. IP i globalni
+            // brojač ostaju, inače bi napadač prijavom na vlastiti nalog
+            // poništavao limit adrese; njih gasi mirovanje (isExpired).
+            $row = $userId !== null && $userId > 0 ? $this->findRow('user', $userId, null) : null;
 
-            if ($successful) {
-                // Uspjeh poništava samo promašaje tog korisnika. IP i globalni
-                // brojač ostaju, inače bi napadač prijavom na vlastiti nalog
-                // poništavao limit adrese; njih gasi mirovanje (isExpired).
-                if ($type === 'user' && $row !== null
-                    && ($this->toInt($row['attempts'] ?? 0) !== 0 || (int) ($row['suspended'] ?? 0) !== 0)
-                ) {
-                    $this->resetRow((int) $row['id']);
-                }
-
-                continue;
+            if ($row !== null
+                && ($this->toInt($row['attempts'] ?? 0) !== 0 || (int) ($row['suspended'] ?? 0) !== 0)
+            ) {
+                $this->resetRow((int) $row['id']);
             }
+
+            return;
+        }
+
+        // Redovi se zaključavaju do kraja upisa: istovremeni promašaji bi
+        // inače pročitali isti brojač i upisali istu vrijednost, pa bi napadač
+        // paralelnim zahtjevima dobio višestruko više pokušaja. Redoslijed
+        // zaključavanja je uvijek isti (scopes()), pa nema deadlocka među njima.
+        $ownsTransaction = ! $this->pdo->inTransaction();
+
+        if ($ownsTransaction) {
+            $this->pdo->beginTransaction();
+        }
+
+        try {
+            $this->logFailure($userId, $this->ipKey($ip));
+
+            if ($ownsTransaction) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownsTransaction) {
+                $this->pdo->rollBack();
+            }
+
+            throw $e;
+        }
+    }
+
+    private function logFailure(?int $userId, string $ip): void
+    {
+        foreach ($this->scopes($userId, $ip) as [$type, $userScope, $ipScope, $thresholds, $banThreshold]) {
+            $row = $this->findRow($type, $userScope, $ipScope, forUpdate: true);
 
             $previous = $row !== null && ! $this->isExpired($row, $thresholds) ? $this->toInt($row['attempts'] ?? 0) : 0;
             $attempts = $previous + 1;
@@ -209,16 +245,20 @@ final class PdoThrottleRepositoryStateful implements ThrottleRepositoryInterface
      * redovi koje je upisao Cartalyst Sentinel nad istom tabelom), ORDER BY id
      * osigurava da se uvijek čita i mijenja isti red.
      *
+     * @param bool $forUpdate Zaključava red do kraja transakcije (SELECT ... FOR UPDATE).
+     *
      * @return array<string,mixed>|null
      */
-    private function findRow(string $type, ?int $userId, ?string $ip): ?array
+    private function findRow(string $type, ?int $userId, ?string $ip, bool $forUpdate = false): ?array
     {
+        $lock = $forUpdate ? ' FOR UPDATE' : '';
+
         $stmt = $this->buildStatement(
             $type,
             $userId,
             $ip,
             "SELECT *, TIMESTAMPDIFF(SECOND, last_attempt_at, NOW()) AS since_last
-             FROM {$this->table} WHERE %s ORDER BY id LIMIT 1",
+             FROM {$this->table} WHERE %s ORDER BY id LIMIT 1{$lock}",
         );
         $stmt->execute();
 

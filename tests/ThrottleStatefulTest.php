@@ -202,6 +202,79 @@ final class ThrottleStatefulTest extends DatabaseTestCase
         }
     }
 
+    /**
+     * Istovremeni promašaji (paralelni zahtjevi napadača) moraju se svi
+     * izbrojati; ranije su čitali isti brojač i upisivali istu vrijednost.
+     */
+    public function testIstovremeniPromasajiSeSviBroje(): void
+    {
+        if (! function_exists('pcntl_fork')) {
+            self::markTestSkipped('Ekstenzija pcntl nije dostupna.');
+        }
+
+        $children = 20;
+
+        // Prvi promašaj pravi redove, da se procesi takmiče oko UPDATE-a.
+        $this->withDefaults()->log(null, self::IP, false);
+
+        $start = microtime(true) + 1.0;
+        $pids  = [];
+
+        for ($i = 0; $i < $children; $i++) {
+            $pid = pcntl_fork();
+
+            if ($pid === -1) {
+                self::fail('pcntl_fork() nije uspio');
+            }
+
+            if ($pid === 0) {
+                // Greška u djetetu se vidi kao manjak promašaja u provjeri ispod.
+                try {
+                    $pdo = new \PDO(
+                        (string) getenv('SENTINEL_TEST_DSN'),
+                        (string) getenv('SENTINEL_TEST_USER'),
+                        (string) getenv('SENTINEL_TEST_PASSWORD'),
+                        [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION],
+                    );
+                    $throttle = new PdoThrottleRepositoryStateful($pdo, ['table' => self::TABLE]);
+
+                    time_sleep_until($start);
+                    $throttle->log(null, self::IP, false);
+                } catch (\Throwable) {
+                }
+
+                // Bez destruktora i shutdown funkcija naslijeđenih od PHPUnit procesa.
+                posix_kill(posix_getpid(), SIGKILL);
+            }
+
+            $pids[] = $pid;
+        }
+
+        foreach ($pids as $pid) {
+            pcntl_waitpid($pid, $status);
+        }
+
+        $attempts = (int) $this->pdo->query(
+            'SELECT SUM(attempts) FROM ' . self::TABLE . " WHERE type = 'ip'"
+        )->fetchColumn();
+
+        self::assertSame($children + 1, $attempts);
+    }
+
+    public function testIpv6AdreseIzIsteMrezeDijeleIpNivo(): void
+    {
+        $throttle = $this->withDefaults();
+
+        // Podrazumijevani IP prag stateful strategije je 5 promašaja.
+        for ($i = 1; $i <= 5; $i++) {
+            $throttle->log(null, '2001:db8:1:2::' . dechex($i), false);
+        }
+
+        self::assertFalse($throttle->check(null, '2001:db8:1:2::ffff')->allowed);
+        self::assertTrue($throttle->check(null, '2001:db8:1:3::1')->allowed, 'druga /64 mreža');
+        self::assertSame(1, $this->countStateful("type = 'ip' AND ip = '2001:db8:1:2::/64' AND attempts = 5"));
+    }
+
     private function withDefaults(): PdoThrottleRepositoryStateful
     {
         return new PdoThrottleRepositoryStateful($this->pdo, ['table' => self::TABLE]);

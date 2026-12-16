@@ -2,6 +2,7 @@
 * text=auto
 
 # Ne ulazi u paket koji Composer isporučuje potrošačima
+/.github          export-ignore
 /tests            export-ignore
 /phpunit.xml.dist export-ignore
 /CLAUDE.md        export-ignore

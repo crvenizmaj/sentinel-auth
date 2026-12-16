@@ -17,6 +17,8 @@ namespace CrveniZmaj\SentinelAuth\Sessions;
  * - Kolačić se postavlja sa httponly + secure + samesite=Lax po defaultu.
  * - TTL u Memcached-u i rok kolačića se produžavaju jednom po zahtjevu, pri prvom
  *   čitanju postojeće sesije (sliding expiration), kao kod standardnih PHP sesija.
+ * - ID iz kolačića za koji u Memcached-u nema podataka se ne koristi; prvi upis
+ *   pravi novu sesiju sa novim ID-jem (strict mode).
  * - regenerate() prebacuje podatke pod novi ID i briše stari ključ.
  */
 final class MemcachedSession implements SessionInterface
@@ -90,12 +92,13 @@ final class MemcachedSession implements SessionInterface
 
         $stored = $this->memcached->get($this->keyPrefix . $id);
 
-        if ($stored === false && $this->memcached->getResultCode() !== \Memcached::RES_SUCCESS) {
-            // Ključ ne postoji (istekao ili nikad nije postavljen) - prazna sesija.
-            return $this->data = [];
-        }
-
         if (! is_array($stored)) {
+            // Ključ ne postoji (istekao, ili ID nije izdao server nego ga je neko
+            // podmetnuo) - ID se odbacuje, pa prvi upis pravi novu sesiju sa novim
+            // ID-jem (kao session.use_strict_mode kod PHP sesija).
+            $this->sessionId = null;
+            unset($_COOKIE[$this->cookieName]);
+
             return $this->data = [];
         }
 
@@ -129,7 +132,7 @@ final class MemcachedSession implements SessionInterface
 
         $existing = $_COOKIE[$this->cookieName] ?? null;
 
-        if (is_string($existing) && preg_match('/^[a-f0-9]{64}$/', $existing) === 1) {
+        if (is_string($existing) && preg_match('/\A[a-f0-9]{64}\z/', $existing) === 1) {
             return $this->sessionId = $existing;
         }
 

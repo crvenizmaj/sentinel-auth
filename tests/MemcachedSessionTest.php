@@ -48,21 +48,33 @@ final class MemcachedSessionTest extends TestCase
         unset($_COOKIE[self::COOKIE]);
     }
 
-    public function testRegenerateMijenjaPodmetnutiIdIZadrzavaPodatke(): void
+    public function testPodmetnutiNepostojeciIdSeNeKoristi(): void
     {
-        // Napadač je žrtvi podmetnuo vlastiti ID sesije.
+        // Napadač je žrtvi podmetnuo vlastiti ID sesije, koji ne postoji na serveru.
         $fixed                 = str_repeat('a', 64);
         $_COOKIE[self::COOKIE] = $fixed;
 
         $session = $this->session();
         $session->put('korpa', '3');
-        self::assertSame(['korpa' => '3'], $this->memcached->get($this->prefix . $fixed));
-
-        $session->regenerate();
 
         $newId = $_COOKIE[self::COOKIE];
         self::assertNotSame($fixed, $newId);
-        self::assertFalse($this->memcached->get($this->prefix . $fixed), 'stari ključ je obrisan');
+        self::assertFalse($this->memcached->get($this->prefix . $fixed));
+        self::assertSame(['korpa' => '3'], $this->memcached->get($this->prefix . $newId));
+        self::assertSame('3', $this->session()->get('korpa'), 'sljedeća instanca vidi novi ID');
+    }
+
+    public function testRegenerateMijenjaIdIZadrzavaPodatke(): void
+    {
+        $this->session()->put('korpa', '3');
+        $oldId = $_COOKIE[self::COOKIE];
+
+        $session = $this->session();
+        $session->regenerate();
+
+        $newId = $_COOKIE[self::COOKIE];
+        self::assertNotSame($oldId, $newId);
+        self::assertFalse($this->memcached->get($this->prefix . $oldId), 'stari ključ je obrisan');
         self::assertSame(['korpa' => '3'], $this->memcached->get($this->prefix . $newId));
         self::assertSame('3', $session->get('korpa'));
         self::assertSame('3', $this->session()->get('korpa'), 'sljedeća instanca vidi novi ID');

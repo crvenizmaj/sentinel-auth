@@ -106,6 +106,30 @@ final class SessionGuardTest extends DatabaseTestCase
         self::assertSame(1, $this->session->regenerations, 'prijava iz kolačića mijenja ID sesije');
     }
 
+    public function testPrijavaBezZapamtiMeBriseStariKolacic(): void
+    {
+        $guard = $this->guard();
+        $this->createUser($guard->getSentinel(), self::EMAIL);
+        $other = $this->createUser($guard->getSentinel(), 'mara@example.com');
+
+        // Na istom pregledaču je ranije bila prijava "zapamti me" drugog korisnika.
+        $oldCode = $guard->getSentinel()->authenticate(
+            ['email' => 'mara@example.com', 'password' => self::PASSWORD],
+            self::IP,
+        )['persistence_code'];
+        $_COOKIE[self::COOKIE] = $oldCode;
+
+        $this->guard()->authenticate($this->credentials(), self::IP, false);
+
+        self::assertArrayNotHasKey(self::COOKIE, $_COOKIE);
+
+        // Sesija istekne: pregledač više ne prijavljuje vlasnika starog kolačića.
+        $this->session->forget('persistence_code');
+
+        self::assertNotSame($other->getUserId(), $this->guard()->check()?->getUserId());
+        self::assertNull($this->guard()->check());
+    }
+
     public function testOpozvanKodSeOdbijaIBriseIzSesije(): void
     {
         $guard = $this->guard();

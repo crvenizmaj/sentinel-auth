@@ -26,7 +26,7 @@ Paket nije na Packagistu, pa se repozitorij navodi u `composer.json` projekta:
         { "type": "vcs", "url": "https://github.com/crvenizmaj/sentinel-auth" }
     ],
     "require": {
-        "crvenizmaj/sentinel-auth": "^1.2.2"
+        "crvenizmaj/sentinel-auth": "^1.3"
     }
 }
 ```
@@ -314,8 +314,15 @@ Pragovi se mijenjaju kroz ključ `throttle`, u obliku
     'user_ban_threshold'      => 0,
     'global_ban_threshold'    => 0,
     'ban_retry_after_seconds' => 86400,
+    'ipv6_prefix'             => 64,    // IPv6 se broji po mreži; 128 = po adresi
 ],
 ```
+
+IP nivo broji IPv6 adrese po mreži dužine `ipv6_prefix` (podrazumijevano
+`/64`, koju korisnik obično dobija cijelu), pa napadač mijenjanjem adrese
+unutar svoje mreže ne zaobilazi IP nivo. U koloni `ip` se tada upisuje mreža
+(`2001:db8:1:2::/64`). IPv4-mapped adresa (`::ffff:203.0.113.10`) broji se
+kao IPv4. Opcija važi za obje strategije.
 
 ## Poznata ograničenja
 
@@ -328,6 +335,17 @@ Pragovi se mijenjaju kroz ključ `throttle`, u obliku
   aplikacija treba ograničiti sama.
 - Ban kod strategije `stateful` ne ističe; skida se direktno u bazi
   (`banned = 0, attempts = 0`).
+- Korisnički nivo throttle-a postoji samo za postojeće naloge: nakon pet
+  promašaja postojeći email dobija poruku o blokadi, a nepostojeći ne (do IP
+  praga), pa se iz toga može zaključiti da nalog postoji. Aplikacija kojoj to
+  smeta ograničava broj prijava po unesenom emailu sama (npr. u Memcachedu),
+  nezavisno od toga da li nalog postoji.
+- Throttle se provjerava prije provjere lozinke, pa istovremeni zahtjevi koji
+  stignu prije prve blokade prolaze svi (blokada nakon njih traje kako treba).
+  Broj istovremenih zahtjeva na stranicu za prijavu ograničava web server ili
+  reverse proxy.
+- Vlastiti `HasherInterface` treba parametar sa lozinkom označiti sa
+  `#[\SensitiveParameter]`, da lozinka ne uđe u stack trace.
 
 ## Sigurnost
 
@@ -339,6 +357,57 @@ a ne kroz javni issue.
 BSD-3-Clause (fajl `LICENSE`). Paket je izveden iz `cartalyst/sentinel`
 (Copyright (c) 2011-2022, Cartalyst LLC, isto BSD-3-Clause), pa obje napomene
 o autorskim pravima moraju ostati uz svaku kopiju paketa.
+
+## Izmjene u verziji 1.3.0
+
+Ispravke sigurnosti. Šema baze i interfejsi se ne mijenjaju.
+
+### Nadogradnja projekta sa 1.2 na 1.3
+
+1. U `composer.json` staviti `"crvenizmaj/sentinel-auth": "^1.3"` i pokrenuti
+   `composer update crvenizmaj/sentinel-auth`.
+2. Ništa drugo nije potrebno: prijavljeni korisnici ostaju prijavljeni.
+3. Povratak na 1.2.x odjavljuje korisnike koji su se prijavili pod 1.3
+   (1.2.x ne prepoznaje hashirane kodove).
+
+Ko želi da kodovi u čistom obliku iz ranijih verzija odmah prestanu da važe
+(npr. nakon sumnje da je baza procurila), briše ih; ti korisnici se
+prijavljuju ponovo. Cartalyst kodovi (32 znaka) ovim nisu obuhvaćeni:
+
+```sql
+DELETE FROM persistences WHERE code NOT LIKE 'sha256:%' AND CHAR_LENGTH(code) = 64;
+```
+
+### Promjene ponašanja
+
+- Persistence kodovi se u bazi čuvaju kao `sha256:` + SHA-256 koda, kao što
+  se reset i aktivacioni kodovi već čuvaju hashirani, pa ni curenje baze
+  ne daje upotrebljive prijave. Kodovi u čistom obliku iz ranijih verzija
+  važe do isteka roka (`persistences.expires_minutes`, podrazumijevano
+  30 dana). Podrška za njih ostaje do sljedeće major verzije.
+- Throttling: IP nivo broji IPv6 adrese po `/64` mreži (nova opcija
+  `throttle.ipv6_prefix`), a IPv4-mapped adrese kao IPv4. Brojanje za IPv6
+  adrese nakon nadogradnje kreće od nule.
+
+### Ispravke
+
+- Throttling (`stateful`): istovremeni promašaji se sada svi broje. Ranije
+  su paralelni zahtjevi čitali isti brojač i upisivali istu vrijednost, pa
+  je napadač sa 20 istovremenih pokušaja trošio samo jedan i nikad nije
+  dolazio do bana. Upis promašaja sada zaključava redove
+  (`SELECT ... FOR UPDATE` u transakciji, ili u transakciji pozivaoca ako
+  je već otvorena).
+- Lozinke, persistence, aktivacioni i reset kodovi su označeni sa
+  `#[\SensitiveParameter]`, pa ne ulaze u stack trace (logovi grešaka,
+  stranice sa greškom kada je `zend.exception_ignore_args` isključen).
+- `var_dump()` / `print_r()` objekta `GenericUser` ne prikazuju hash lozinke.
+- `SessionGuard`: prijava bez "zapamti me" briše postojeći remember kolačić.
+  Ranije je stari kolačić (i drugog korisnika istog pregledača) nakon isteka
+  sesije ponovo prijavljivao svog vlasnika.
+- `MemcachedSession`: ID sesije iz kolačića za koji na serveru nema podataka
+  se ne koristi, nego se pri prvom upisu izdaje novi (strict mode).
+- Provjera formata kodova i naziva tabela više ne propušta završni prelom
+  linije (`\z` umjesto `$` u regularnim izrazima).
 
 ## Izmjene u verziji 1.2.2
 

@@ -58,7 +58,7 @@ final class PdoActivationRepository implements ActivationRepositoryInterface
         return $code;
     }
 
-    public function exists(int $userId, string $code): bool
+    public function exists(int $userId, #[\SensitiveParameter] string $code): bool
     {
         if (! $this->isValidCode($code)) {
             return false;
@@ -77,7 +77,7 @@ final class PdoActivationRepository implements ActivationRepositoryInterface
         return $stmt->fetchColumn() !== false;
     }
 
-    public function complete(int $userId, string $code): bool
+    public function complete(int $userId, #[\SensitiveParameter] string $code): bool
     {
         if (! $this->isValidCode($code)) {
             return false;

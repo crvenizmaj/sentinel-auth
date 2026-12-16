@@ -19,7 +19,7 @@ trait ValidatesIdentifier
 {
     private function validateIdentifier(string $name, string $context): string
     {
-        if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $name) !== 1) {
+        if (preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/', $name) !== 1) {
             throw new \InvalidArgumentException(
                 "Nevažeći SQL identifikator za {$context}: '{$name}'. " .
                 'Dozvoljena su samo slova, brojevi i underscore, mora počinjati slovom/underscore-om.'

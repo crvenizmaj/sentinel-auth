@@ -6,8 +6,8 @@ Ispravke sigurnosnih propusta izlaze samo za posljednje izdanje serije 1.x.
 
 | Verzija | Podržana |
 |---------|----------|
-| 1.2.x   | da       |
-| < 1.2   | ne       |
+| 1.3.x   | da       |
+| < 1.3   | ne       |
 
 ## Prijava ranjivosti
 

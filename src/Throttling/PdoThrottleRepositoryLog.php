@@ -39,6 +39,9 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
 
     private readonly string $table;
 
+    /** Dužina IPv6 prefiksa po kojem se broji IP nivo (128 = svaka adresa posebno). */
+    private readonly int $ipv6Prefix;
+
     /** Sliding window u minutama - koliko unazad se broje pokušaji. */
     private readonly int $windowMinutes;
 
@@ -60,6 +63,7 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
      * @param array{
      *     table?: string,
      *     window_minutes?: int,
+     *     ipv6_prefix?: int,
      *     global_thresholds?: array<int,int>,
      *     ip_thresholds?: array<int,int>,
      *     user_thresholds?: array<int,int>,
@@ -73,7 +77,8 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
         private readonly \PDO $pdo,
         array $config = [],
     ) {
-        $this->table = $this->validateIdentifier($config['table'] ?? 'throttle', 'throttle table');
+        $this->table      = $this->validateIdentifier($config['table'] ?? 'throttle', 'throttle table');
+        $this->ipv6Prefix = $this->validateIpv6Prefix($config['ipv6_prefix'] ?? 64);
 
         $windowMinutes = $config['window_minutes'] ?? 60;
 
@@ -109,6 +114,8 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
         if (! $this->isValidIp($ip)) {
             return ThrottleStatus::blocked(60, 'Nevažeći zahtjev.');
         }
+
+        $ip = $this->ipKey($ip);
 
         foreach ($this->scopes($userId, $ip) as [$userScope, $ipScope, $thresholds]) {
             $sinceBan = $this->secondsSinceBan($userScope, $ipScope);
@@ -150,6 +157,8 @@ final class PdoThrottleRepositoryLog implements ThrottleRepositoryInterface
         if (! $this->isValidIp($ip)) {
             return;
         }
+
+        $ip = $this->ipKey($ip);
 
         $stmt = $this->pdo->prepare(
             "INSERT INTO {$this->table} (type, user_id, ip, created_at)

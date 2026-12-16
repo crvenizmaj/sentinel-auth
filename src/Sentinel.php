@@ -53,7 +53,7 @@ final class Sentinel
      *
      * @throws AuthenticationException Pogrešni podaci, throttling, ili neaktiviran nalog.
      */
-    public function authenticate(array $credentials, string $ip, bool $remember = false): array
+    public function authenticate(#[\SensitiveParameter] array $credentials, string $ip, bool $remember = false): array
     {
         // Pre-check za NEIDENTIFIKOVANE pokušaje (npr. distribuirani napad sa
         // mnogo nepostojećih email-ova) - global i IP nivo, user nivo nemoguć
@@ -109,7 +109,7 @@ final class Sentinel
     /**
      * Vraća korisnika na osnovu persistence koda, ili null ako kod nije važeći.
      */
-    public function check(string $persistenceCode): ?UserInterface
+    public function check(#[\SensitiveParameter] string $persistenceCode): ?UserInterface
     {
         return $this->users->findByPersistenceCode($persistenceCode);
     }
@@ -118,7 +118,7 @@ final class Sentinel
      * @param bool $everywhere Ako je true, briše SVE persistence kodove korisnika
      *                          (logout sa svih uređaja), ignorišući $persistenceCode.
      */
-    public function logout(UserInterface $user, ?string $persistenceCode = null, bool $everywhere = false): void
+    public function logout(UserInterface $user, #[\SensitiveParameter] ?string $persistenceCode = null, bool $everywhere = false): void
     {
         if ($everywhere) {
             $this->persistences->flush($user->getUserId());
@@ -136,7 +136,7 @@ final class Sentinel
      *
      * @return array{user: UserInterface, activation_code: ?string}
      */
-    public function register(array $attributes, bool $activate = false): array
+    public function register(#[\SensitiveParameter] array $attributes, bool $activate = false): array
     {
         $user = $this->users->create($attributes);
 
@@ -157,7 +157,7 @@ final class Sentinel
         return ['user' => $user, 'activation_code' => $code];
     }
 
-    public function activate(int $userId, string $code): bool
+    public function activate(int $userId, #[\SensitiveParameter] string $code): bool
     {
         $completed = $this->activations->complete($userId, $code);
         $user      = $completed ? $this->users->findById($userId) : null;
@@ -191,7 +191,7 @@ final class Sentinel
      * @throws \InvalidArgumentException Nevažeća nova lozinka; kod tada ostaje
      *                                   važeći, pa korisnik može pokušati ponovo.
      */
-    public function resetPassword(int $userId, string $code, string $newPassword): bool
+    public function resetPassword(int $userId, #[\SensitiveParameter] string $code, #[\SensitiveParameter] string $newPassword): bool
     {
         if (! $this->reminders->exists($userId, $code)) {
             return false;
@@ -252,7 +252,7 @@ final class Sentinel
      *
      * @param array<string,mixed> $credentials
      */
-    private function spendHashTime(array $credentials): void
+    private function spendHashTime(#[\SensitiveParameter] array $credentials): void
     {
         $password = $credentials['password'] ?? null;
 

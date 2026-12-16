@@ -13,8 +13,9 @@
 -- Napomene:
 --   - VARCHAR(191) za indeksirane tekstualne kolone (utf8mb4 limit dužine indeksa).
 --   - Vremena su DATETIME(6); biblioteka ih upisuje i poredi satom baze (NOW(6)).
---   - Kodovi (persistences, activations, reminders) su 64 hex karaktera; reset i
---     aktivacioni se čuvaju kao SHA-256, pa stanu u istu kolonu.
+--   - Kodovi (persistences, activations, reminders) su 64 hex karaktera i u bazi se
+--     čuvaju kao SHA-256: reset i aktivacioni kao 64 hex karaktera, persistence
+--     kao 'sha256:' + 64 hex karaktera.
 -- =====================================================================
 
 CREATE TABLE `users` (

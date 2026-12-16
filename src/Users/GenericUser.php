@@ -73,4 +73,20 @@ final class GenericUser implements UserInterface
     {
         return $this->get($key) !== null;
     }
+
+    /**
+     * var_dump()/print_r() (i debug alati koji ih koriste) ne prikazuju hash lozinke.
+     *
+     * @return array<string,mixed>
+     */
+    public function __debugInfo(): array
+    {
+        $attributes = $this->attributes;
+
+        if (array_key_exists('password', $attributes)) {
+            $attributes['password'] = '***';
+        }
+
+        return ['attributes' => $attributes, 'permissions' => $this->permissions];
+    }
 }

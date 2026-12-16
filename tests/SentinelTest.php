@@ -217,6 +217,65 @@ final class SentinelTest extends DatabaseTestCase
     /**
      * @return array{email: string, password: string}
      */
+    /**
+     * Greška baze ili hashera tokom prijave ne smije ostaviti lozinku u
+     * stack traceu (logovi, stranice sa greškom).
+     */
+    public function testLozinkaNeUlaziUStackTrace(): void
+    {
+        $previous = ini_set('zend.exception_ignore_args', '0');
+
+        // Vlastiti hasher sam označava svoje parametre; test gleda okvire biblioteke.
+        $hasher = new class implements \CrveniZmaj\SentinelAuth\Hashing\HasherInterface {
+            public function hash(#[\SensitiveParameter] string $value): string
+            {
+                throw new \RuntimeException('hash');
+            }
+
+            public function check(#[\SensitiveParameter] string $value, string $hashedValue): bool
+            {
+                throw new \RuntimeException('check');
+            }
+
+            public function needsRehash(string $hashedValue): bool
+            {
+                return false;
+            }
+        };
+
+        $this->createUser($this->sentinel(), self::EMAIL);
+        $sentinel = $this->sentinel(['hasher' => $hasher]);
+
+        try {
+            // Nepostojeći korisnik (lažni hash) i postojeći (provjera lozinke).
+            foreach (['niko@example.com', self::EMAIL] as $email) {
+                try {
+                    $sentinel->authenticate(['email' => $email, 'password' => 'tajna-lozinka-123'], self::IP);
+                    self::fail('hasher je morao baciti izuzetak');
+                } catch (\RuntimeException $e) {
+                    self::assertStringNotContainsString('tajna-lozinka-123', $e->getTraceAsString());
+                    self::assertStringNotContainsString('tajna-lozinka-123', print_r($e->getTrace(), true));
+                }
+            }
+        } finally {
+            ini_set('zend.exception_ignore_args', (string) $previous);
+        }
+    }
+
+    public function testDumpKorisnikaNeSadrziHashLozinke(): void
+    {
+        $user = $this->createUser($this->sentinel(), self::EMAIL);
+        $hash = $user->getUserPassword();
+
+        ob_start();
+        var_dump($user);
+        $dump = (string) ob_get_clean();
+
+        self::assertStringNotContainsString($hash, $dump);
+        self::assertStringNotContainsString($hash, print_r($user, true));
+        self::assertStringContainsString(self::EMAIL, $dump);
+    }
+
     private function credentials(): array
     {
         return ['email' => self::EMAIL, 'password' => self::PASSWORD];

@@ -198,6 +198,47 @@ final class ThrottleLogTest extends DatabaseTestCase
         self::assertSame(0, $this->countRows('throttle'));
     }
 
+    public function testIpv6AdreseIzIsteMrezeDijeleIpNivo(): void
+    {
+        // Napadač mijenja adresu unutar svoje /64 mreže pri svakom pokušaju.
+        for ($i = 1; $i <= 20; $i++) {
+            $this->throttle->log(null, '2001:db8:1:2::' . dechex($i), false);
+        }
+
+        self::assertFalse($this->throttle->check(null, '2001:db8:1:2:ffff:ffff:ffff:ffff')->allowed);
+        self::assertTrue($this->throttle->check(null, '2001:db8:1:3::1')->allowed, 'druga /64 mreža');
+        self::assertSame(20, $this->countRows('throttle', "ip = '2001:db8:1:2::/64'"));
+    }
+
+    public function testIpv4MappedAdresaSeBrojiKaoIpv4(): void
+    {
+        $this->fail_(null, '::ffff:' . self::IP, 20);
+
+        self::assertFalse($this->throttle->check(null, self::IP)->allowed);
+    }
+
+    public function testIpv6PrefiksSeMozePodesiti(): void
+    {
+        $throttle = new PdoThrottleRepositoryLog($this->pdo, [
+            'table'       => self::TABLES['throttle'],
+            'ipv6_prefix' => 128,
+        ]);
+
+        for ($i = 1; $i <= 20; $i++) {
+            $throttle->log(null, '2001:db8:1:2::' . dechex($i), false);
+        }
+
+        self::assertTrue($throttle->check(null, '2001:db8:1:2::ffff')->allowed, 'svaka adresa posebno');
+        self::assertTrue($throttle->check(null, '2001:db8:1:2::1')->allowed, '1 promašaj');
+    }
+
+    public function testNeispravanIpv6PrefiksSeOdbija(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        new PdoThrottleRepositoryLog($this->pdo, ['table' => self::TABLES['throttle'], 'ipv6_prefix' => 0]);
+    }
+
     private function fail_(?int $userId, string $ip, int $times): void
     {
         for ($i = 0; $i < $times; $i++) {

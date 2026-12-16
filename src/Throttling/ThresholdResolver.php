@@ -28,6 +28,49 @@ trait ThresholdResolver
     }
 
     /**
+     * Ključ pod kojim se adresa broji na IP nivou. IPv6 adresa se svodi na
+     * mrežu (podrazumijevano /64, npr. "2001:db8:1:2::/64"), jer jedan
+     * korisnik obično dobija cijelu /64 mrežu, pa bi napadač mijenjanjem
+     * adrese zaobišao IP nivo. IPv4-mapped adresa ("::ffff:203.0.113.10")
+     * broji se kao IPv4, a obje vrste se zapisuju u kanonskom obliku.
+     * Adresa mora prethodno proći isValidIp().
+     */
+    private function ipKey(string $ip): string
+    {
+        $binary = (string) inet_pton($ip);
+
+        if (strlen($binary) === 16 && str_starts_with($binary, str_repeat("\0", 10) . "\xff\xff")) {
+            $binary = substr($binary, 12);
+        }
+
+        if (strlen($binary) === 4 || $this->ipv6Prefix === 128) {
+            return (string) inet_ntop($binary);
+        }
+
+        $fullBytes = intdiv($this->ipv6Prefix, 8);
+        $restBits  = $this->ipv6Prefix % 8;
+
+        $masked = substr($binary, 0, $fullBytes);
+
+        if ($restBits > 0) {
+            $masked .= chr(ord($binary[$fullBytes]) & (0xFF << (8 - $restBits)) & 0xFF);
+        }
+
+        $masked = str_pad($masked, 16, "\0");
+
+        return inet_ntop($masked) . '/' . $this->ipv6Prefix;
+    }
+
+    private function validateIpv6Prefix(mixed $prefix): int
+    {
+        if (! is_int($prefix) || $prefix < 1 || $prefix > 128) {
+            throw new \InvalidArgumentException('ipv6_prefix mora biti cijeli broj od 1 do 128.');
+        }
+
+        return $prefix;
+    }
+
+    /**
      * @param array<int,int> $thresholds
      *
      * @return array<int,int>

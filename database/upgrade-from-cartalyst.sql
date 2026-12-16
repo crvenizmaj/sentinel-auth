@@ -87,8 +87,10 @@ ALTER TABLE `reminders`
 --
 --   DELETE FROM `throttle` WHERE `attempts` = 0 AND `last_attempt_at` IS NULL;
 --
--- Neiskorišteni Cartalyst kodovi (32 znaka), koje biblioteka ionako ne prihvata:
+-- Neiskorišteni Cartalyst kodovi (32 znaka), koje biblioteka ionako ne prihvata
+-- (persistence kodovi biblioteke su 'sha256:' + 64 znaka, a do verzije 1.2.x
+-- 64 znaka u čistom obliku):
 --
---   DELETE FROM `persistences` WHERE CHAR_LENGTH(`code`) <> 64;
+--   DELETE FROM `persistences` WHERE CHAR_LENGTH(`code`) NOT IN (64, 71);
 --   DELETE FROM `reminders`    WHERE `completed` = 0 AND CHAR_LENGTH(`code`) <> 64;
 --   DELETE FROM `activations`  WHERE `completed` = 0 AND CHAR_LENGTH(`code`) <> 64;

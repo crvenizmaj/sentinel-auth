@@ -38,7 +38,7 @@ final class SessionGuard
      *
      * @throws AuthenticationException Pogrešni podaci, throttling ili neaktiviran nalog.
      */
-    public function authenticate(array $credentials, string $ip, bool $remember = false): UserInterface
+    public function authenticate(#[\SensitiveParameter] array $credentials, string $ip, bool $remember = false): UserInterface
     {
         $result = $this->sentinel->authenticate($credentials, $ip, $remember);
         $code   = $result['persistence_code'];
@@ -49,6 +49,10 @@ final class SessionGuard
 
         if ($remember) {
             $this->setRememberCookie($code, time() + $this->rememberDays * 86400);
+        } else {
+            // Stari kolačić (iste ili ranije prijave, možda drugog korisnika)
+            // bi nakon isteka sesije ponovo prijavio svog vlasnika.
+            $this->forgetRememberCookie();
         }
 
         $this->current  = $result['user'];
@@ -128,7 +132,11 @@ final class SessionGuard
     private function forgetCode(): void
     {
         $this->session->forget(self::SESSION_KEY);
+        $this->forgetRememberCookie();
+    }
 
+    private function forgetRememberCookie(): void
+    {
         if (isset($_COOKIE[$this->rememberCookie])) {
             $this->setRememberCookie('', time() - 3600);
             unset($_COOKIE[$this->rememberCookie]);

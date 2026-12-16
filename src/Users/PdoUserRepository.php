@@ -7,6 +7,7 @@ namespace CrveniZmaj\SentinelAuth\Users;
 use CrveniZmaj\SentinelAuth\Events\DispatcherInterface;
 use CrveniZmaj\SentinelAuth\Exceptions\UserExistsException;
 use CrveniZmaj\SentinelAuth\Hashing\HasherInterface;
+use CrveniZmaj\SentinelAuth\Persistences\PdoPersistenceRepository;
 use CrveniZmaj\SentinelAuth\ValidatesCode;
 use CrveniZmaj\SentinelAuth\ValidatesIdentifier;
 
@@ -84,7 +85,7 @@ final class PdoUserRepository implements UserRepositoryInterface
         return $row === false ? null : $this->hydrate($row);
     }
 
-    public function findByCredentials(array $credentials): ?UserInterface
+    public function findByCredentials(#[\SensitiveParameter] array $credentials): ?UserInterface
     {
         $email = $credentials['login'] ?? $credentials['email'] ?? null;
 
@@ -111,7 +112,7 @@ final class PdoUserRepository implements UserRepositoryInterface
         return $row === false ? null : $this->hydrate($row);
     }
 
-    public function findByPersistenceCode(string $code): ?UserInterface
+    public function findByPersistenceCode(#[\SensitiveParameter] string $code): ?UserInterface
     {
         if (! $this->isValidCode($code)) {
             return null;
@@ -120,11 +121,13 @@ final class PdoUserRepository implements UserRepositoryInterface
         $stmt = $this->pdo->prepare(
             "SELECT u.* FROM {$this->usersTable} u
              INNER JOIN {$this->persistencesTable} p ON p.user_id = u.id
-             WHERE p.code = :code
+             WHERE p.code IN (:hashed, :plain)
                AND p.created_at > NOW(6) - INTERVAL {$this->persistenceExpiresMinutes} MINUTE
              LIMIT 1"
         );
-        $stmt->bindValue(':code', $code, \PDO::PARAM_STR);
+        // Hashiran kod, ili kod u čistom obliku iz verzija do 1.2.x (vidi PdoPersistenceRepository).
+        $stmt->bindValue(':hashed', PdoPersistenceRepository::hashCode($code), \PDO::PARAM_STR);
+        $stmt->bindValue(':plain', $code, \PDO::PARAM_STR);
         $stmt->execute();
 
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -132,7 +135,7 @@ final class PdoUserRepository implements UserRepositoryInterface
         return $row === false ? null : $this->hydrate($row);
     }
 
-    public function validateCredentials(UserInterface $user, array $credentials): bool
+    public function validateCredentials(UserInterface $user, #[\SensitiveParameter] array $credentials): bool
     {
         $password = $credentials['password'] ?? null;
 
@@ -178,7 +181,7 @@ final class PdoUserRepository implements UserRepositoryInterface
         return $stmt->execute();
     }
 
-    public function create(array $attributes): UserInterface
+    public function create(#[\SensitiveParameter] array $attributes): UserInterface
     {
         if (! isset($attributes['email'], $attributes['password'])
             || ! is_string($attributes['email']) || ! is_string($attributes['password'])
@@ -250,7 +253,7 @@ final class PdoUserRepository implements UserRepositoryInterface
         return $user;
     }
 
-    public function update(UserInterface $user, array $attributes): UserInterface
+    public function update(UserInterface $user, #[\SensitiveParameter] array $attributes): UserInterface
     {
         $sets   = [];
         $types  = ['id' => \PDO::PARAM_INT];

@@ -43,7 +43,7 @@ final class NativeHasher implements HasherInterface
         $this->algo = $algo;
     }
 
-    public function hash(string $value): string
+    public function hash(#[\SensitiveParameter] string $value): string
     {
         $hashed = password_hash($value, $this->algo, $this->options);
 
@@ -54,7 +54,7 @@ final class NativeHasher implements HasherInterface
         return $hashed;
     }
 
-    public function check(string $value, string $hashedValue): bool
+    public function check(#[\SensitiveParameter] string $value, #[\SensitiveParameter] string $hashedValue): bool
     {
         if ($hashedValue === '') {
             return false;

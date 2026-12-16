@@ -15,6 +15,6 @@ trait ValidatesCode
 {
     private function isValidCode(string $code): bool
     {
-        return preg_match('/^[a-f0-9]{64}$/', $code) === 1;
+        return preg_match('/\A[a-f0-9]{64}\z/', $code) === 1;
     }
 }
