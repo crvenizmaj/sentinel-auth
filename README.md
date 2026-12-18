@@ -18,24 +18,15 @@ Zahtjevi: PHP `^8.4 || ^8.5`, `ext-pdo`, MySQL/MariaDB.
 
 ## Instalacija
 
-Paket nije na Packagistu, pa se repozitorij navodi u `composer.json` projekta:
-
-```json
-{
-    "repositories": [
-        { "type": "vcs", "url": "https://github.com/crvenizmaj/sentinel-auth" }
-    ],
-    "require": {
-        "crvenizmaj/sentinel-auth": "^1.3"
-    }
-}
-```
+Paket je na [Packagistu](https://packagist.org/packages/crvenizmaj/sentinel-auth):
 
 ```bash
-composer update crvenizmaj/sentinel-auth
+composer require crvenizmaj/sentinel-auth
 ```
 
-Bez stavke `repositories` Composer ne nalazi paket, jer nije objavljen na Packagistu.
+Projekat koji je paket ranije povlačio direktno sa GitHuba može iz svog
+`composer.json` ukloniti stavku `repositories` sa URL-om ovog repozitorija i
+pokrenuti `composer update crvenizmaj/sentinel-auth`.
 
 ## Upotreba
 
